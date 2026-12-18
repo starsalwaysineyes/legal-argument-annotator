@@ -111,6 +111,36 @@ def login(conn: Connection, account: str, password: str, ip_addr: str = "") -> d
     }
 
 
+def demo_login(conn: Connection, user_no: str, preferred_role: str | None = None, ip_addr: str = "") -> dict[str, Any]:
+    """受 SHOW_DEMO_HINT 开关保护的一键演示登录（便于课程答辩与在线 Demo 快速切换角色）。"""
+    allowed = {"admin", "T001", "T002", "T003", "2026001", "2026002"}
+    uno = (user_no or "").strip()
+    if uno not in allowed:
+        raise ApiError(403, "FORBIDDEN", "该账号不在演示快捷名单中。")
+    row = conn.execute(
+        "SELECT user_id, user_no, name, email, status, must_change_pwd FROM app_user WHERE user_no = %s",
+        (uno,),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "NOT_FOUND", "演示账号不存在（请确认已开启 SEED_DEMO=true）。")
+    if row["status"] != "ACTIVE":
+        conn.execute("UPDATE app_user SET status = 'ACTIVE' WHERE user_id = %s", (row["user_id"],))
+        row = dict(row); row["status"] = "ACTIVE"
+    roles = _load_roles(conn, row["user_id"])
+    active_role = preferred_role if preferred_role in roles else (roles[0] if roles else "STUDENT")
+    now = utcnow()
+    raw_sid = generate_token(32)
+    sid_hash = sha256_hex(raw_sid)
+    csrf_token = generate_token(24)
+    expires = now + timedelta(minutes=settings.session_ttl_minutes)
+    conn.execute(
+        "INSERT INTO user_session (session_id, user_id, active_role, csrf_token, last_active_at, expires_at) VALUES (%s,%s,%s,%s,%s,%s)",
+        (sid_hash, row["user_id"], active_role, csrf_token, now, expires),
+    )
+    write_audit(conn, row["user_id"], active_role, "DEMO_LOGIN", "app_user", row["user_id"], {}, ip_addr)
+    return {"session_token": raw_sid, "csrf_token": csrf_token, "user": _user_profile(conn, row, active_role)}
+
+
 def get_session_user(conn: Connection, raw_sid: str) -> dict[str, Any] | None:
     if not raw_sid:
         return None

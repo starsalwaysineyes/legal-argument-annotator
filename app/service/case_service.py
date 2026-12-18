@@ -127,7 +127,8 @@ def list_cases(
         f"""
         SELECT c.case_id, c.case_no, c.title, c.case_type, c.court, c.judged_at,
                c.char_count, c.reasoning_start, c.reasoning_end, c.batch_no, c.status, c.created_at,
-               (SELECT COUNT(*) FROM task_case tc WHERE tc.case_id = c.case_id) AS task_ref_cnt
+               (SELECT COUNT(*) FROM task_case tc WHERE tc.case_id = c.case_id) AS task_ref_cnt,
+               (SELECT COUNT(*) FROM std_annotation sa WHERE sa.case_id = c.case_id) AS std_ref_cnt
           FROM case_doc c
          WHERE {where}
          ORDER BY c.case_id DESC

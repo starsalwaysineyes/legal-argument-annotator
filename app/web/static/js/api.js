@@ -8,6 +8,15 @@ let csrfToken = '';
 let onUnauthorized = null;
 let onSyncState = null;
 
+export function withBase(path) {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  const bp = (window.__APP_CONFIG__ && window.__APP_CONFIG__.basePath) || '';
+  if (!bp) return path;
+  if (path.startsWith(bp + '/')) return path;
+  return bp + (path.startsWith('/') ? path : '/' + path);
+}
+
 export function setCsrfToken(tok) { csrfToken = tok || ''; }
 export function setApiHandlers({ unauthorized, syncState }) {
   onUnauthorized = unauthorized || null;
@@ -71,7 +80,7 @@ async function rawFetch(url, options = {}) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(body);
   }
-  const resp = await fetch(url, {
+  const resp = await fetch(withBase(url), {
     method,
     headers,
     body,

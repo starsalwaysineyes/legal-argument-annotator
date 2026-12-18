@@ -50,9 +50,23 @@ def create_app():
     def index():
         return render_template(
             "index.html",
+            base_path=settings.app_base_path,
             show_demo_hint=settings.show_demo_hint,
             session_ttl_minutes=settings.session_ttl_minutes,
         )
+
+    @app.get("/api/demo/emails")
+    def demo_emails():
+        if not settings.show_demo_hint:
+            return jsonify({"code": "NOT_FOUND", "message": "仅在演示模式下可用。"}), 404
+        import json as _json
+        import urllib.request as _req
+        try:
+            with _req.urlopen("http://mailpit:8025/api/v1/messages", timeout=3) as resp:
+                data = _json.loads(resp.read().decode("utf-8"))
+            return jsonify(data)
+        except Exception as exc:
+            return jsonify({"total": 0, "messages": [], "error": str(exc)})
 
     @app.errorhandler(ApiError)
     def handle_api_error(err: ApiError):

@@ -4,7 +4,7 @@
  */
 import { api, flushOfflineQueue, setApiHandlers, setCsrfToken } from './api.js';
 import { ROLE_LABELS, store } from './store.js';
-import { closeModal, esc, openManualModal, openModal, toast } from './ui.js';
+import { closeDrawer, closeModal, esc, openDemoMailboxModal, openManualModal, openModal, toast } from './ui.js';
 import { renderAdjudicate, renderExperts, renderJudgeQueue } from './views/adjudicate.js';
 import { renderAdmin, renderNotifications } from './views/admin.js';
 import { renderAnnotateProp, renderAnnotateRel } from './views/annotate.js';
@@ -12,7 +12,7 @@ import { renderCases } from './views/cases.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderExports } from './views/exports.js';
 import { renderGuides } from './views/guides.js';
-import { renderLogin } from './views/login.js';
+import { DEMO_ACCOUNTS, renderLogin } from './views/login.js';
 import { renderAttempt, renderEvaluation, renderMastery, renderPracticeHub } from './views/practice.js';
 import { renderStats } from './views/stats.js';
 import { renderTaskDetail, renderTasks } from './views/tasks.js';
@@ -147,7 +147,7 @@ function renderShell() {
     <aside class="sidebar">
       <div class="logo">
         <div class="mark">法</div>
-        <div class="txt"><b>法律论证标注</b><span>v1.0 · 科研与教学</span></div>
+        <div class="txt"><b>法律论证标注</b><span>v1.1 · 科研与教学</span></div>
       </div>
       ${groups.map((g) => `
         <div class="nav-group">${esc(g.label)}</div>
@@ -192,6 +192,7 @@ function renderShell() {
         </div>
         <div class="actions">
           <span class="sync-pill" id="tb-sync"><span class="sdot"></span><span id="tb-sync-txt">已就绪</span></span>
+          ${window.__APP_CONFIG__?.showDemoHint ? '<button class="demo-pill" id="tb-demo-sw" title="答辩/演示一键切换测试账号">演示切号</button><button class="btn btn-ghost btn-sm" id="tb-mailbox" title="查看本地模拟邮件箱">邮件箱</button>' : ''}
           <button class="btn btn-ghost btn-sm" id="tb-manual">手册</button>
           <div class="center" id="tb-actions"></div>
         </div>
@@ -201,6 +202,44 @@ function renderShell() {
   `;
 
   document.getElementById('tb-manual').onclick = openManualModal;
+  const mbBtn = document.getElementById('tb-mailbox');
+  if (mbBtn) mbBtn.onclick = openDemoMailboxModal;
+  const dsw = document.getElementById('tb-demo-sw');
+  if (dsw) {
+    dsw.onclick = () => {
+      openModal({
+        title: '演示模式 · 一键切换体验账号',
+        bodyHtml: `
+          <div class="small muted2">当前：<b>${esc(store.user.name)}</b>（${esc(store.user.user_no)}）。点击下方任意账号立即签发真实会话，无需退出重登。</div>
+          <div class="col" style="gap:8px;">
+            ${DEMO_ACCOUNTS.map((d, i) => `
+              <button type="button" class="cand dsw-pick ${d.acc === store.user.user_no ? 'picked' : ''}" data-idx="${i}" style="width:100%;cursor:pointer;justify-content:space-between;align-items:center;">
+                <div class="center"><span class="avatar">${esc(d.name[0])}</span><div><b>${esc(d.name)}</b> <span class="mono small muted">${esc(d.acc)}</span><div class="small muted2">${esc(d.desc)}</div></div></div>
+                <span class="tag info">${esc(d.tag)}</span>
+              </button>
+            `).join('')}
+          </div>
+        `,
+        onMount: (m) => {
+          m.querySelectorAll('.dsw-pick').forEach((b) => {
+            b.onclick = async () => {
+              const d = DEMO_ACCOUNTS[Number(b.dataset.idx)];
+              try {
+                const r = await api.post('/api/auth/demo-login', { account: d.acc, role: d.role }, { ignoreAuth: true });
+                setCsrfToken(r.csrf_token);
+                store.setUser(r.user);
+                closeModal();
+                toast(`已切换至：${r.user.name}（${ROLE_LABELS[r.user.active_role] || r.user.active_role}）`, 'success');
+                renderShell();
+                location.hash = '#dashboard';
+                route();
+              } catch (e) { toast(e.message, 'danger'); }
+            };
+          });
+        },
+      });
+    };
+  }
   document.getElementById('sb-join').onclick = showJoinClassModal;
   document.getElementById('sb-pwd').onclick = () => showChangePasswordModal(false);
   document.getElementById('sb-logout').onclick = async () => {
@@ -264,6 +303,7 @@ function showLogin() {
 
 async function route() {
   if (!store.user) return;
+  if (!store.user.must_change_pwd) { closeModal(); closeDrawer(); }
   if (currentCleanup) { currentCleanup(); currentCleanup = null; }
   const hash = (location.hash || '#dashboard').split('?')[0];
   const body = document.getElementById('page-body');

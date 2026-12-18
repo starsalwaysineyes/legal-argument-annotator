@@ -4,10 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>法律论证标注与教学支持系统</title>
-  <link rel="stylesheet" href="/static/css/base.css" />
-  <link rel="stylesheet" href="/static/css/app.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233B5BDB'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' font-weight='700' fill='%23fff' font-family='PingFang SC,Microsoft YaHei,sans-serif'%3E%E6%B3%95%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="{{ base_path }}/static/css/base.css" />
+  <link rel="stylesheet" href="{{ base_path }}/static/css/app.css" />
   <script>
     window.__APP_CONFIG__ = {
+      basePath: {{ base_path | tojson }},
       showDemoHint: {{ 'true' if show_demo_hint else 'false' }},
       sessionTtlMinutes: {{ session_ttl_minutes | int }}
     };
@@ -20,6 +22,6 @@
   <div id="modal-root"></div>
   <div id="drawer-root"></div>
   <div id="toast-root" class="toast-stack"></div>
-  <script type="module" src="/static/js/main.js"></script>
+  <script type="module" src="{{ base_path }}/static/js/main.js"></script>
 </body>
 </html>

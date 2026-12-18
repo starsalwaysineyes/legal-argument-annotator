@@ -12,6 +12,7 @@ from app.service.auth_service import get_session_user
 SESSION_COOKIE = "laa_sid"
 _CSRF_EXEMPT = {
     "/api/auth/login",
+    "/api/auth/demo-login",
     "/api/auth/password-reset/request",
     "/api/auth/password-reset/confirm",
     "/api/health",
@@ -29,7 +30,7 @@ def load_session():
     g.user = None
     if not request.path.startswith("/api/"):
         return
-    if request.path in ("/api/health", "/api/auth/login"):
+    if request.path in ("/api/health", "/api/auth/login", "/api/auth/demo-login"):
         return
     raw_sid = request.cookies.get(SESSION_COOKIE, "")
     if not raw_sid:

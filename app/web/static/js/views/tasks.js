@@ -3,7 +3,7 @@
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { closeModal, confirmModal, esc, fmtDate, openModal, renderEmpty, stageTag, toast } from '../ui.js';
+import { apiUrl, closeModal, confirmModal, esc, fmtDate, openModal, renderEmpty, stageTag, toast } from '../ui.js';
 
 export async function renderTasks(ctx) {
   const canManage = (store.user.roles || []).some((r) => r === 'ADMIN' || r === 'TEACHER');
@@ -169,7 +169,7 @@ export async function renderTaskDetail(ctx, taskId) {
     t.name,
     `指南 ${t.version_no} · 状态：${t.status} · 截止：${fmtDate(t.due_at)}`,
     `
-      ${canManage ? `<a class="btn btn-secondary btn-sm" href="/api/tasks/${taskId}/assign-export">导出分配表</a>` : ''}
+      ${canManage ? `<a class="btn btn-secondary btn-sm" href="${apiUrl(`/api/tasks/${taskId}/assign-export`)}">导出分配表</a>` : ''}
       ${canManage && t.status === 'DRAFT' ? `<button class="btn btn-primary btn-sm" id="td-pub">发布任务</button>` : ''}
       <a class="btn btn-secondary btn-sm" href="#tasks">返回</a>
     `
@@ -205,11 +205,23 @@ export async function renderTaskDetail(ctx, taskId) {
               </td>
               <td class="small">${esc(tc.judge_name || '—')}${tc.same_role_warning ? ' <span class="tag warning">同人</span>' : ''}</td>
               <td class="nowrap">
-                ${tc.stage === 'PROP_ANNOTATING' ? `<a class="btn btn-secondary btn-sm" href="#annotate-prop/${tc.tc_id}">命题页</a>` : ''}
-                ${tc.stage === 'WAIT_PROP_JUDGE' && canManage ? `<a class="btn btn-primary btn-sm" href="#adjudicate-prop/${tc.tc_id}">命题裁定</a>` : ''}
-                ${tc.stage === 'REL_ANNOTATING' ? `<a class="btn btn-secondary btn-sm" href="#annotate-rel/${tc.tc_id}">关系页</a>` : ''}
-                ${tc.stage === 'WAIT_REL_JUDGE' && canManage ? `<a class="btn btn-primary btn-sm" href="#adjudicate-rel/${tc.tc_id}">关系裁定</a>` : ''}
-                ${tc.stage === 'COMPLETED' && canManage ? `<a class="btn btn-secondary btn-sm" href="#adjudicate-rel/${tc.tc_id}">看定稿</a>` : ''}
+                ${(() => {
+                  const isMine = tc.assignees.some((a) => a.user_id === store.user.user_id);
+                  const isAdminOrTeacher = (store.user.roles || []).some((r) => r === 'ADMIN' || r === 'TEACHER');
+                  const btns = [];
+                  if (tc.stage === 'PROP_ANNOTATING' && isMine) btns.push(`<a class="btn btn-primary btn-sm" href="#annotate-prop/${tc.tc_id}">标命题</a>`);
+                  if (tc.stage === 'REL_ANNOTATING' && isMine) btns.push(`<a class="btn btn-primary btn-sm" href="#annotate-rel/${tc.tc_id}">标关系</a>`);
+                  if (isAdminOrTeacher && (tc.stage === 'PROP_ANNOTATING' || tc.stage === 'REL_ANNOTATING')) {
+                    btns.push(`<button class="btn btn-secondary btn-sm tc-reassign" data-tc="${tc.tc_id}" data-cno="${esc(tc.case_no)}" data-stage="${tc.stage}">改派</button>`);
+                  }
+                  if (tc.stage === 'WAIT_PROP_JUDGE' && canManage) btns.push(`<a class="btn btn-primary btn-sm" href="#adjudicate-prop/${tc.tc_id}">命题裁定</a>`);
+                  if (tc.stage === 'WAIT_REL_JUDGE' && canManage) btns.push(`<a class="btn btn-primary btn-sm" href="#adjudicate-rel/${tc.tc_id}">关系裁定</a>`);
+                  if (tc.stage === 'COMPLETED' && canManage) {
+                    btns.push(`<a class="btn btn-secondary btn-sm" href="#adjudicate-rel/${tc.tc_id}">看定稿</a>`);
+                    if (isAdminOrTeacher) btns.push(`<button class="btn btn-ghost btn-sm tc-copy-std" data-tc="${tc.tc_id}">复制为样例</button>`);
+                  }
+                  return btns.join(' ') || '<span class="muted small">—</span>';
+                })()}
               </td>
             </tr>`).join('')}
           </tbody>
@@ -243,6 +255,45 @@ export async function renderTaskDetail(ctx, taskId) {
         const r = await api.post(`/api/tc/${b.dataset.tc}/remind`, { user_id: Number(b.dataset.uid) });
         toast(r.message, 'success');
       } catch (err) { toast(err.message, 'warning'); }
+    };
+  });
+  ctx.body.querySelectorAll('.tc-reassign').forEach((b) => {
+    b.onclick = async () => {
+      const tc = t.cases.find((x) => x.tc_id === Number(b.dataset.tc));
+      const uRes = await api.get('/api/users?status=ACTIVE&page_size=200');
+      const anns = (uRes.items || []).filter((u) => (u.roles || []).includes('ANNOTATOR') || (u.roles || []).includes('STUDENT'));
+      const unsub = tc.assignees.filter((a) => (b.dataset.stage === 'PROP_ANNOTATING' ? a.prop_status !== 'SUBMITTED' : a.rel_status !== 'SUBMITTED'));
+      if (!unsub.length) return toast('当前阶段所有标注员均已提交，无法改派', 'warning');
+      openModal({
+        title: `改派标注员 · ${b.dataset.cno}`,
+        bodyHtml: `
+          <div class="field"><label>原标注员（仅未提交者可改派，原草稿将被清空）</label>
+            <select class="inp" id="ra-old">${unsub.map((a) => `<option value="${a.user_id}">${esc(a.name)} (${esc(a.user_no)})</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>新标注员</label>
+            <select class="inp" id="ra-new">${anns.map((u) => `<option value="${u.user_id}">${esc(u.name)} (${esc(u.user_no)})</option>`).join('')}</select>
+          </div>
+        `,
+        footHtml: '<button class="btn btn-secondary" id="ra-no">取消</button><button class="btn btn-primary" id="ra-ok">确认改派</button>',
+        onMount: (m) => {
+          m.querySelector('#ra-no').onclick = closeModal;
+          m.querySelector('#ra-ok').onclick = async () => {
+            try {
+              await api.post(`/api/tc/${b.dataset.tc}/reassign`, { old_user_id: Number(m.querySelector('#ra-old').value), new_user_id: Number(m.querySelector('#ra-new').value) });
+              toast('改派成功', 'success'); closeModal(); ctx.reload();
+            } catch (e) { toast(e.message, 'danger'); }
+          };
+        },
+      });
+    };
+  });
+  ctx.body.querySelectorAll('.tc-copy-std').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const r = await api.post('/api/samples', { from_tc_id: Number(b.dataset.tc), difficulty: 'MEDIUM', note: '由正式定稿任务复制生成' });
+        toast('已复制为标准样例', 'success');
+        location.hash = `#sample/${r.sample.std_id}`;
+      } catch (e) { toast(e.message, 'warning'); }
     };
   });
 }

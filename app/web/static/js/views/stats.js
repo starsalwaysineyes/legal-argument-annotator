@@ -2,7 +2,7 @@
  * 班级学情统计、知识点下钻与针对性练习布置（Stats.* / Assign.*）。
  */
 import { api } from '../api.js';
-import { closeModal, esc, fmtDate, openModal, renderEmpty, toast } from '../ui.js';
+import { apiUrl, closeModal, esc, fmtDate, openModal, renderEmpty, toast } from '../ui.js';
 
 export async function renderStats(ctx) {
   ctx.setHeader('班级学情与定向练习', '查看各知识点正确率（不足 5 处标注为数据不足，不参与排序）并一键推送针对性练习', '<button class="btn btn-primary btn-sm" id="st-assign">布置针对性练习</button>');
@@ -14,26 +14,42 @@ export async function renderStats(ctx) {
   }
   let classId = classes[0].class_id;
   let includeFormal = false;
+  let dateFrom = '';
+  let dateTo = '';
 
   const load = async () => {
+    const qs = `includeFormal=${includeFormal}&from=${encodeURIComponent(dateFrom)}&to=${encodeURIComponent(dateTo)}`;
     const [st, exRes] = await Promise.all([
-      api.get(`/api/stats/class/${classId}?includeFormal=${includeFormal}`),
+      api.get(`/api/stats/class/${classId}?${qs}`),
       api.get('/api/exercises'),
     ]);
     const lvMap = { MASTERED: 'success', FAIR: 'warning', WEAK: 'danger', INSUFFICIENT: 'plain' };
+    const totAll = st.students.reduce((s, x) => s + x.total_cnt, 0);
+    const okAll = st.students.reduce((s, x) => s + x.correct_cnt, 0);
+    const avgRate = totAll ? ((okAll * 100) / totAll).toFixed(1) + '%' : '—';
+    const weakCnt = st.kps.filter((k) => k.level === 'WEAK').length;
 
     ctx.body.innerHTML = `
+      <div class="stat-row">
+        <div class="stat"><span class="k">班级人数</span><span class="v">${st.students.length}</span><span class="s">已作答 ${st.students.filter((s) => s.total_cnt > 0).length} 人</span></div>
+        <div class="stat primary"><span class="k">整体正确率</span><span class="v">${avgRate}</span><span class="s">累计评判 ${totAll} 处</span></div>
+        <div class="stat danger"><span class="k">薄弱知识点</span><span class="v">${weakCnt}</span><span class="s">正确率 &lt; 50%</span></div>
+        <div class="stat success"><span class="k">已布置练习</span><span class="v">${(exRes.items || []).length}</span><span class="s">邀请码 ${esc(st.class.invite_code)}</span></div>
+      </div>
       <div class="card">
         <div class="between" style="flex-wrap:wrap;gap:10px;">
-          <div class="center">
-            <select class="inp" id="st-cls" style="width:220px;">
+          <div class="center" style="flex-wrap:wrap;">
+            <select class="inp" id="st-cls" style="width:200px;">
               ${classes.map((c) => `<option value="${c.class_id}" ${c.class_id === classId ? 'selected' : ''}>${esc(c.name)}（${c.member_cnt}人）</option>`).join('')}
             </select>
-            <label class="small center" style="cursor:pointer;"><input type="checkbox" id="st-formal" ${includeFormal ? 'checked' : ''} /> 合并正式标注自查数据</label>
+            <input type="date" class="inp" id="st-from" value="${esc(dateFrom)}" style="width:140px;" title="起始日期" />
+            <span class="muted small">至</span>
+            <input type="date" class="inp" id="st-to" value="${esc(dateTo)}" style="width:140px;" title="结束日期" />
+            <label class="small center" style="cursor:pointer;"><input type="checkbox" id="st-formal" ${includeFormal ? 'checked' : ''} /> 合并正式标注自查</label>
           </div>
-          <a class="btn btn-secondary btn-sm" href="/api/stats/class/${classId}/export?includeFormal=${includeFormal}">导出学情 Excel</a>
+          <a class="btn btn-secondary btn-sm" href="${apiUrl(`/api/stats/class/${classId}/export?${qs}`)}">导出学情 Excel</a>
         </div>
-        <div class="tbl-wrap">
+        <div class="tbl-wrap" style="max-height:360px;">
           <table class="data">
             <thead><tr><th>知识点（点击下钻）</th><th>模块</th><th>正确 / 总处数</th><th>正确率</th><th>状态</th></tr></thead>
             <tbody>
@@ -89,6 +105,8 @@ export async function renderStats(ctx) {
 
     ctx.body.querySelector('#st-cls').onchange = (e) => { classId = Number(e.target.value); load(); };
     ctx.body.querySelector('#st-formal').onchange = (e) => { includeFormal = e.target.checked; load(); };
+    ctx.body.querySelector('#st-from').onchange = (e) => { dateFrom = e.target.value; load(); };
+    ctx.body.querySelector('#st-to').onchange = (e) => { dateTo = e.target.value; load(); };
     ctx.body.querySelectorAll('.kp-drill').forEach((tr) => {
       tr.onclick = async () => {
         const det = await api.get(`/api/stats/class/${classId}/kp/${tr.dataset.kpid}?includeFormal=${includeFormal}`);

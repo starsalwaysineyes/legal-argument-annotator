@@ -55,13 +55,13 @@ export async function renderTeaching(ctx) {
         <div class="card-head"><h2>知识点体系（${kps.length}）</h2></div>
         <div class="tbl-wrap" style="max-height:360px;">
           <table class="data">
-            <thead><tr><th>代码</th><th>名称</th><th>模块</th><th>默认映射</th></tr></thead>
+            <thead><tr><th class="nowrap">代码</th><th>名称</th><th class="nowrap">模块</th><th class="nowrap">默认映射</th></tr></thead>
             <tbody>
               ${kps.map((k) => `<tr>
-                <td class="mono">${esc(k.kp_code)}</td>
+                <td class="mono nowrap">${esc(k.kp_code)}</td>
                 <td><b>${esc(k.name)}</b><div class="small muted">${esc(k.description || '')}</div></td>
-                <td><span class="tag plain">${esc(k.module)}</span></td>
-                <td class="mono small">${esc(k.default_label_code || k.default_rel_code || '—')}</td>
+                <td class="nowrap"><span class="tag plain">${esc(k.module)}</span></td>
+                <td class="mono small nowrap">${esc(k.default_label_code || k.default_rel_code || '—')}</td>
               </tr>`).join('')}
             </tbody>
           </table>

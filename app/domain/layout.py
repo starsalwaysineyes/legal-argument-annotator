@@ -65,13 +65,15 @@ def compute_auto_layout(
                     seen.add(nb)
                     q.append(nb)
         comps.append(comp)
-    # 含多节点的分量排在前面，孤立节点排在右侧/下方
-    comps.sort(key=lambda c: (-len(c), seq_of(c[0])))
+    # 含多节点的分量排在前面，孤立节点打包放在右侧紧凑列
+    multi_comps = sorted([c for c in comps if len(c) > 1], key=lambda c: (-len(c), seq_of(c[0])))
+    singles = sorted([c[0] for c in comps if len(c) == 1], key=seq_of)
 
     positions: dict[str, dict[str, float]] = {}
     cursor_x = pad_x
+    max_y_used = pad_y + y_gap
 
-    for comp in comps:
+    for comp in multi_comps:
         cset = set(comp)
         out_adj: dict[int, list[int]] = {u: [] for u in comp}
         for u, v in edges:
@@ -148,6 +150,36 @@ def compute_auto_layout(
                     "x": round(offset_x + i * x_gap, 1),
                     "y": round(pad_y + lv * y_gap, 1),
                 }
-        cursor_x += comp_w + x_gap + comp_gap
+        max_y_used = max(max_y_used, pad_y + max_l * y_gap)
+        cursor_x += comp_w + x_gap * 0.6 + min(comp_gap, 36.0)
+
+    if singles:
+        if not multi_comps:
+            cols = max(2, min(6, len(singles)))
+            for idx, u in enumerate(singles):
+                positions[str(u)] = {
+                    "x": round(pad_x + (idx % cols) * (x_gap * 0.9), 1),
+                    "y": round(pad_y + (idx // cols) * (y_gap * 0.85), 1),
+                }
+        elif len(singles) <= 2 and (cursor_x - pad_x) >= 360.0 and (max_y_used - pad_y) <= y_gap * 1.5:
+            # 宽而矮的单分量图：将 1~2 个孤立节点居中置于下方，避免横向拉长导致缩放过小
+            multi_span = max(0.0, cursor_x - pad_x - x_gap * 0.6 - min(comp_gap, 36.0))
+            row_w = max(0.0, len(singles) - 1) * (x_gap * 0.85)
+            ox = pad_x + (multi_span - row_w) / 2.0
+            by = max_y_used + y_gap * 0.78
+            for idx, u in enumerate(singles):
+                positions[str(u)] = {
+                    "x": round(ox + idx * (x_gap * 0.85), 1),
+                    "y": round(by, 1),
+                }
+        else:
+            rows = max(2, min(4, int((max_y_used - pad_y) / (y_gap * 0.72)) + 1))
+            for idx, u in enumerate(singles):
+                col = idx // rows
+                row = idx % rows
+                positions[str(u)] = {
+                    "x": round(cursor_x + col * (x_gap * 0.82), 1),
+                    "y": round(pad_y + row * (y_gap * 0.72), 1),
+                }
 
     return positions

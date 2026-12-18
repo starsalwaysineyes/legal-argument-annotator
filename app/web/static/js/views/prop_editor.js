@@ -26,7 +26,8 @@ export function mountPropEditor(container, {
   onItemsChange,
 }) {
   let items = [...initialItems];
-  let selectedId = null;
+  const firstPending = (!readonly && allowPending) ? items.find((x) => x.state === 'PENDING') : null;
+  let selectedId = firstPending ? firstPending.item_id : null;
   let draftRange = null; // { start, end, quote }
   let activeTab = 'reasoning';
   let activeL1 = null;
@@ -66,11 +67,18 @@ export function mountPropEditor(container, {
       <div class="splitter" id="pe-sp1"></div>
       <div class="wb-mid" id="pe-mid" style="flex:0 0 26%;">
         <div class="card">
-          <div class="card-head">
-            <h2 id="pe-count">条目列表</h2>
-            <div class="right">
-              ${allowPending ? '<label class="small center muted2" style="cursor:pointer;"><input type="checkbox" id="pe-fp" />仅待定</label>' : ''}
+          <div class="col" style="gap:6px;flex:0 0 auto;">
+            <div class="between" style="gap:6px;">
+              <h2 id="pe-count" style="font-size:15px;font-weight:700;white-space:nowrap;">条目列表</h2>
+              <span class="tag warning" id="pe-pend-tag" style="display:none;font-size:11px;padding:1px 7px;">待定 0</span>
             </div>
+            ${allowPending ? `
+              <div class="between" style="gap:8px;min-height:24px;">
+                <button class="btn btn-ghost btn-sm nowrap" id="pe-jump-pend" style="display:none;color:var(--warning);padding:2px 6px;margin-left:-6px;">↗ 定位待定</button>
+                <span id="pe-jump-spacer" style="display:none;"></span>
+                <label class="small center muted2 nowrap" style="cursor:pointer;margin-left:auto;gap:5px;"><input type="checkbox" id="pe-fp" />仅看待定</label>
+              </div>
+            ` : ''}
           </div>
           <div class="prop-list" id="pe-list"></div>
         </div>
@@ -122,7 +130,23 @@ export function mountPropEditor(container, {
     const props = items.filter((x) => x.item_kind === 'PROP');
     const nas = items.filter((x) => x.item_kind === 'NON_ARG');
     const pend = props.filter((x) => x.state === 'PENDING').length;
-    countEl.textContent = `命题 ${props.length} · 非论证 ${nas.length}${pend ? `（待定 ${pend}）` : ''}`;
+    countEl.textContent = `命题 ${props.length} · 非论证 ${nas.length}`;
+    const ptag = container.querySelector('#pe-pend-tag');
+    if (ptag) {
+      ptag.style.display = pend > 0 ? 'inline-flex' : 'none';
+      ptag.textContent = `待定 ${pend}`;
+    }
+    const jp = container.querySelector('#pe-jump-pend');
+    if (jp) {
+      jp.style.display = pend > 0 ? 'inline-flex' : 'none';
+      jp.onclick = () => {
+        const p = items.find((x) => x.state === 'PENDING');
+        if (p) {
+          selectItem(p.item_id);
+          docEl.querySelector(`.tseg[data-item-id="${p.item_id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      };
+    }
     const shown = filterPending ? items.filter((x) => x.state === 'PENDING') : items;
     if (!shown.length) {
       listEl.innerHTML = renderEmpty('尚无标注条目', readonly ? '当前为只读视图' : '请在左侧用鼠标拖选裁判理由文本');

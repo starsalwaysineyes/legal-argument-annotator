@@ -53,7 +53,7 @@ export async function renderCases(ctx) {
                     <td class="nowrap">
                       <button class="btn btn-secondary btn-sm cs-view" data-id="${c.case_id}">查看/编辑</button>
                       ${c.status === 'PENDING' ? `<button class="btn btn-primary btn-sm cs-cfm" data-id="${c.case_id}">确认入库</button>` : ''}
-                      ${c.task_ref_cnt === 0 ? `<button class="btn btn-danger btn-sm cs-del" data-id="${c.case_id}">删除</button>` : ''}
+                      ${c.task_ref_cnt === 0 && (c.std_ref_cnt || 0) === 0 ? `<button class="btn btn-danger btn-sm cs-del" data-id="${c.case_id}">删除</button>` : ''}
                     </td>
                   </tr>`;
                 }).join('')}
@@ -64,11 +64,13 @@ export async function renderCases(ctx) {
       </div>
     `;
 
-    ctx.body.querySelector('#cs-search').onclick = () => {
+    const doSearch = () => {
       q = ctx.body.querySelector('#cs-q').value;
       status = ctx.body.querySelector('#cs-st').value;
       load();
     };
+    ctx.body.querySelector('#cs-search').onclick = doSearch;
+    ctx.body.querySelector('#cs-q').onkeydown = (e) => { if (e.key === 'Enter') doSearch(); };
     const cfmAll = ctx.body.querySelector('#cs-confirm-all');
     if (cfmAll) cfmAll.onclick = async () => {
       const r = await api.post('/api/cases/confirm', { case_ids: pendingIds });

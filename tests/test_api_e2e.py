@@ -63,6 +63,11 @@ def test_auth_csrf_role_and_guide_diff():
     assert r_bad.status_code == 403
     assert c.req("POST", "/api/auth/switch-role", json={"role": "ADMIN"}).status_code == 200
 
+    # Mock 一键演示登录 + 模拟邮件箱（SHOW_DEMO_HINT=true）
+    dm = requests.post(f"{BASE}/api/auth/demo-login", json={"account": "T002", "role": "JUDGE"})
+    assert dm.status_code == 200 and dm.json()["user"]["active_role"] == "JUDGE"
+    assert requests.get(f"{BASE}/api/demo/emails").status_code == 200
+
     # 指南对比 v1.1 vs v1.2
     guides = c.req("GET", "/api/guides").json()["items"]
     v12 = next(g for g in guides if g["version_no"] == "v1.2")

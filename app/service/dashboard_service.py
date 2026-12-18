@@ -93,6 +93,54 @@ def get_dashboard(conn: Connection, user: dict) -> dict[str, Any]:
         "weak_kps": int(conn.execute("SELECT COUNT(*) AS c FROM mastery_record WHERE student_id = %s AND level = 'WEAK'", (uid,)).fetchone()["c"]),
     }
 
+    # 教师/管理员视角的任务总览与最近反馈
+    task_overview = []
+    recent_feedback = []
+    if set(user.get("roles") or []) & {"ADMIN", "TEACHER", "JUDGE"}:
+        task_overview = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT t.task_id, t.name, t.status, t.due_at, g.version_no,
+                       (SELECT COUNT(*) FROM task_case tc WHERE tc.task_id = t.task_id) AS total_cases,
+                       (SELECT COUNT(*) FROM task_case tc WHERE tc.task_id = t.task_id AND tc.stage = 'COMPLETED') AS done_cases,
+                       (SELECT COUNT(*) FROM task_case tc WHERE tc.task_id = t.task_id AND tc.stage IN ('WAIT_PROP_JUDGE','WAIT_REL_JUDGE')) AS judge_cases
+                  FROM task t
+                  JOIN guide_version g ON g.version_id = t.guide_version_id
+                 ORDER BY (t.status = 'ACTIVE') DESC, t.task_id DESC
+                 LIMIT 6
+                """
+            ).fetchall()
+        ]
+        recent_feedback = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT fm.msg_id, fm.msg_type, fm.content, fm.status, fm.created_at, u.name AS sender_name
+                  FROM feedback_message fm
+                  JOIN app_user u ON u.user_id = fm.sender_id
+                 ORDER BY (fm.status = 'OPEN') DESC, fm.msg_id DESC
+                 LIMIT 6
+                """
+            ).fetchall()
+        ]
+
+    # 学生薄弱/待巩固知识点
+    weak_kp_list = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT k.kp_id, k.kp_code, k.name, m.master_rate, m.level, m.window_correct_cnt, m.window_cnt
+              FROM mastery_record m
+              JOIN knowledge_point k ON k.kp_id = m.kp_id
+             WHERE m.student_id = %s AND m.level IN ('WEAK', 'FAIR')
+             ORDER BY m.master_rate ASC NULLS LAST
+             LIMIT 6
+            """,
+            (uid,),
+        ).fetchall()
+    ]
+
     return {
         "current_guide": dict(cur_guide) if cur_guide else None,
         "counts": counts,
@@ -100,4 +148,7 @@ def get_dashboard(conn: Connection, user: dict) -> dict[str, Any]:
         "my_judgements": my_judge,
         "my_exercises": my_ex,
         "notifications": notifs,
+        "task_overview": task_overview,
+        "recent_feedback": recent_feedback,
+        "weak_kps": weak_kp_list,
     }

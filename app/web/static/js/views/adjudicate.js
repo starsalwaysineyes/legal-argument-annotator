@@ -2,8 +2,9 @@
  * 裁定队列、命题/关系裁定工作台、待专家裁决清单（UC12 / UC13）。
  */
 import { api } from '../api.js';
-import { ArgumentGraph } from '../graph.js';
+import { ArgumentGraph, quickAutoLayout } from '../graph.js';
 import {
+  apiUrl,
   closeModal,
   confirmModal,
   esc,
@@ -60,6 +61,7 @@ export async function renderAdjudicate(ctx, tcId, stage) {
   ctx.setHeader(isProp ? '命题裁定' : '关系裁定', '正在加载比对视图…');
   let data = await api.get(`/api/tc/${tcId}/adjudicate/${stage}`);
   let onlyDiff = false;
+  let showCandidates = true;
 
   const paint = () => {
     const tc = data.task_case;
@@ -169,8 +171,13 @@ export async function renderAdjudicate(ctx, tcId, stage) {
       ` : ''}
       ${!isProp ? `
         <div class="card">
-          <div class="card-head"><h2>定稿关系预览图</h2><span class="small muted">展示当前已采纳或最终定稿的关系结构</span></div>
-          <div id="adj-graph" style="height:280px;"></div>
+          <div class="card-head">
+            <h2>关系结构预览图</h2>
+            <div class="right">
+              ${!ro ? `<label class="small center muted2" style="cursor:pointer;"><input type="checkbox" id="adj-show-cand" ${showCandidates ? 'checked' : ''} /> 同时以半透明预览未裁定候选关系</label>` : '<span class="small muted">最终定稿关系快照</span>'}
+            </div>
+          </div>
+          <div id="adj-graph" style="height:290px;"></div>
         </div>
       ` : ''}
       <div class="between">
@@ -189,26 +196,40 @@ export async function renderAdjudicate(ctx, tcId, stage) {
       } else {
         const gkToTmpId = {};
         let tid = 1;
-        Object.entries(decs).forEach(([gk, d]) => {
-          if (d.decision === 'ADOPT' || d.decision === 'REDO') gkToTmpId[gk] = tid++;
+        groups.forEach((gr) => {
+          const d = decs[gr.group_key];
+          if ((d && (d.decision === 'ADOPT' || d.decision === 'REDO')) || (!d && showCandidates)) {
+            gkToTmpId[gr.group_key] = tid++;
+          }
         });
-        Object.entries(decs).forEach(([gk, d]) => {
-          if (d.decision === 'ADOPT' || d.decision === 'REDO') {
+        groups.forEach((gr) => {
+          const d = decs[gr.group_key];
+          if (d && (d.decision === 'ADOPT' || d.decision === 'REDO')) {
             const p = d.payload || {};
             previewRels.push({
-              rel_id: gkToTmpId[gk],
-              rel_code: p.rel_code,
-              premise_prop_ids: p.premise_prop_ids || [],
-              target_type: p.target_type,
+              rel_id: gkToTmpId[gr.group_key], rel_code: p.rel_code,
+              premise_prop_ids: p.premise_prop_ids || [], target_type: p.target_type,
               target_prop_id: p.target_prop_id,
               target_rel_id: p.target_group_key ? gkToTmpId[p.target_group_key] : null,
-              notation: p.notation || gk,
+              notation: p.notation || gr.notation, _ghost: false,
+            });
+          } else if (!d && showCandidates) {
+            const p = gr.payload || {};
+            previewRels.push({
+              rel_id: gkToTmpId[gr.group_key], rel_code: p.rel_code,
+              premise_prop_ids: p.premise_prop_ids || [], target_type: p.target_type,
+              target_prop_id: p.target_prop_id,
+              target_rel_id: p.target_group_key ? gkToTmpId[p.target_group_key] : null,
+              notation: gr.notation, _ghost: true,
             });
           }
         });
       }
+      const positions = quickAutoLayout(data.props || [], previewRels);
       const g = new ArgumentGraph(ctx.body.querySelector('#adj-graph'), { readonly: true });
-      g.setData({ props: data.props || [], rels: previewRels, fit: true });
+      g.setData({ props: data.props || [], rels: previewRels, positions, fit: true });
+      const sc = ctx.body.querySelector('#adj-show-cand');
+      if (sc) sc.onchange = (e) => { showCandidates = e.target.checked; paint(); };
     }
 
     document.getElementById('adj-help').onclick = () => openLabelHelpDrawer(data.labels);
@@ -395,7 +416,7 @@ export async function renderExperts(ctx) {
   ctx.setHeader(
     '待专家裁决清单',
     '挂起分歧在专家合议结案或撤回前将阻断对应文书定稿',
-    '<a class="btn btn-secondary btn-sm" href="/api/experts/export?status=OPEN">导出 Word 清单</a>'
+    `<a class="btn btn-secondary btn-sm" href="${apiUrl('/api/experts/export?status=OPEN')}">导出 Word 清单</a>`
   );
   const res = await api.get('/api/experts');
   const items = res.items || [];

@@ -1,7 +1,10 @@
 /**
  * 通用 UI 工具：XSS 转义、Toast、Modal、Drawer、分栏拖拽、标签释义抽屉、在线手册。
  */
+import { api, withBase } from './api.js';
 import { STAGE_META } from './store.js';
+
+export const apiUrl = withBase;
 
 export function esc(s) {
   if (s === null || s === undefined) return '';
@@ -306,6 +309,40 @@ export function getSelectionCodePointRange(container) {
   if (s > e) [s, e] = [e, s];
   if (s === e) return null;
   return { start: s, end: e };
+}
+
+export async function openDemoMailboxModal() {
+  openModal({
+    title: '本地模拟邮件收件箱（SMTP 沙箱）',
+    size: 'lg',
+    bodyHtml: '<div id="mb-body" class="col" style="gap:10px;"><div class="muted small">正在读取邮件…</div></div>',
+    footHtml: '<button class="btn btn-secondary" id="mb-ref">刷新</button><button class="btn btn-primary" id="mb-ok">关闭</button>',
+    onMount: (root) => {
+      root.querySelector('#mb-ok').onclick = closeModal;
+      const load = async () => {
+        const box = root.querySelector('#mb-body');
+        try {
+          const r = await api.get('/api/demo/emails', { ignoreAuth: true });
+          const msgs = r.messages || [];
+          if (!msgs.length) {
+            box.innerHTML = renderEmpty('暂无捕获邮件', '触发任务分配、催办、定稿或密码重置后会自动显示');
+            return;
+          }
+          box.innerHTML = `<div class="small muted">共捕获 <b>${msgs.length}</b> 封邮件（不会真实发往外部邮箱）</div>` + msgs.map((m) => `
+            <div class="pop">
+              <div class="h"><b>${esc(m.subject)}</b><span class="small muted right">${fmtTime(m.created_at)}</span></div>
+              <div class="small muted2">收件人：${esc((m.to || []).join(', '))}　|　发件人：${esc(m.from)}</div>
+              <pre style="white-space:pre-wrap;font:12.5px/1.6 system-ui;margin:2px 0 0;color:var(--text);">${esc(m.body)}</pre>
+            </div>
+          `).join('');
+        } catch (e) {
+          box.innerHTML = `<div class="notice danger small">${esc(e.message)}</div>`;
+        }
+      };
+      root.querySelector('#mb-ref').onclick = load;
+      load();
+    },
+  });
 }
 
 export function openManualModal() {

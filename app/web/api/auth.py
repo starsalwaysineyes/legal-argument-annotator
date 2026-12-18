@@ -15,21 +15,40 @@ def _public_user(u: dict) -> dict:
     return {k: v for k, v in u.items() if k != "session_hash"}
 
 
+def _cookie_path() -> str:
+    return (settings.app_base_path + "/") if settings.app_base_path else "/"
+
+
+def _set_session_cookie(resp, token: str):
+    resp.set_cookie(
+        SESSION_COOKIE,
+        token,
+        httponly=True,
+        samesite="Lax",
+        secure=settings.session_cookie_secure,
+        path=_cookie_path(),
+    )
+    return resp
+
+
 @bp.post("/auth/login")
 def login():
     data = json_body()
     with get_conn() as conn:
         res = auth_service.login(conn, data.get("account", ""), data.get("password", ""), client_ip())
     resp = make_response(jsonify({"user": _public_user(res["user"]), "csrf_token": res["csrf_token"]}))
-    resp.set_cookie(
-        SESSION_COOKIE,
-        res["session_token"],
-        httponly=True,
-        samesite="Lax",
-        secure=settings.session_cookie_secure,
-        path="/",
-    )
-    return resp
+    return _set_session_cookie(resp, res["session_token"])
+
+
+@bp.post("/auth/demo-login")
+def demo_login():
+    if not settings.show_demo_hint:
+        return jsonify({"code": "NOT_FOUND", "message": "当前环境未开启演示模式。"}), 404
+    data = json_body()
+    with get_conn() as conn:
+        res = auth_service.demo_login(conn, data.get("account", ""), data.get("role"), client_ip())
+    resp = make_response(jsonify({"user": _public_user(res["user"]), "csrf_token": res["csrf_token"]}))
+    return _set_session_cookie(resp, res["session_token"])
 
 
 @bp.post("/auth/logout")
@@ -39,7 +58,7 @@ def logout():
     with get_conn() as conn:
         auth_service.logout(conn, raw_sid)
     resp = make_response(jsonify({"ok": True}))
-    resp.delete_cookie(SESSION_COOKIE, path="/")
+    resp.delete_cookie(SESSION_COOKIE, path=_cookie_path())
     return resp
 
 

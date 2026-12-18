@@ -449,6 +449,10 @@ def seed_demo() -> None:
 
         # TC-C: 45 in REL_ANNOTATING (命题已定稿，林同学正在标关系，可演示 UI5 论证图与 A(a,S(b,c))!)
         tc_45 = add_tc(t_active, cid_45, zhang_j_id, "WAIT_PROP_JUDGE", [lin_id, wang_id])
+        for uid, tweak in ((lin_id, {1: "GM-I"}), (wang_id, {})):
+            ap = conn.execute("INSERT INTO annotation_prop (tc_id, annotator_id, status, version, submitted_at) VALUES (%s,%s,'SUBMITTED',3,%s) RETURNING ap_id", (tc_45, uid, now - timedelta(days=3))).fetchone()["ap_id"]
+            sp = [(s, e, t, k, tweak.get(i, c)) for i, (s, e, t, k, c) in enumerate(sh_spans)]
+            insert_prop_items(conn, "annotation_prop_item", "ap_id", ap, sp, lmap)
         fp45 = insert_prop_items(conn, "final_prop", "tc_id", tc_45, sh_spans, lmap, ("UNANIMOUS", Jsonb([lin_id, wang_id]), "", zhang_j_id))
         fp45_by_seq = {sq: iid for iid, sq, k, _ in fp45 if k == "PROP"}
         conn.execute("UPDATE task_case SET stage = 'REL_ANNOTATING' WHERE tc_id = %s", (tc_45,))
@@ -458,8 +462,12 @@ def seed_demo() -> None:
         r_a45 = insert_rel(conn, "annotation_rel_item", "annotation_rel_arg", "ar_id", ar_lin45, "final_prop_id", "A", [fp45_by_seq[6]], "PROP", fp45_by_seq[5])
         insert_rel(conn, "annotation_rel_item", "annotation_rel_arg", "ar_id", ar_lin45, "final_prop_id", "A", [fp45_by_seq[7]], "REL", target_rel_id=r_a45)
 
-        # TC-D: 88 in WAIT_REL_JUDGE (3人关系全提交，可演示关系裁定!)
+        # TC-D: 88 in WAIT_REL_JUDGE (关系全提交，可演示关系裁定!)
         tc_88 = add_tc(t_active, cid_88, chen_j_id, "WAIT_PROP_JUDGE", [lin_id, wang_id])
+        for uid, tweak in ((lin_id, {2: "GM-L", 5: "SF"}), (wang_id, {10: "NA-2"})):
+            ap = conn.execute("INSERT INTO annotation_prop (tc_id, annotator_id, status, version, submitted_at) VALUES (%s,%s,'SUBMITTED',4,%s) RETURNING ap_id", (tc_88, uid, now - timedelta(days=4))).fetchone()["ap_id"]
+            sp = [(s, e, t, k, tweak.get(i, c)) for i, (s, e, t, k, c) in enumerate(c1_spans)]
+            insert_prop_items(conn, "annotation_prop_item", "ap_id", ap, sp, lmap)
         fp88 = insert_prop_items(conn, "final_prop", "tc_id", tc_88, c1_spans, lmap, ("ADOPTED", Jsonb([lin_id]), "", chen_j_id))
         fp88_s = {sq: iid for iid, sq, k, _ in fp88 if k == "PROP"}
         conn.execute("UPDATE task_case SET stage = 'WAIT_REL_JUDGE' WHERE tc_id = %s", (tc_88,))
@@ -477,7 +485,7 @@ def seed_demo() -> None:
         conn.execute(
             """
             INSERT INTO expert_case (tc_id, stage, group_key, snapshot, description, status, created_by)
-            VALUES (%s, 'REL', 'R:J:3,4,5->7', %s, '结论 7 是由 3、4、5 组合支持，还是 3、4 组合加 5 单独支持？', 'OPEN', %s)
+            VALUES (%s, 'REL', 'R:J(3,4,5)→7', %s, '结论 7 是由 3、4、5 组合支持，还是 3、4 组合加 5 单独支持？', 'OPEN', %s)
             """,
             (tc_88, Jsonb({"quote": c1_spans[7][2], "votes": {"林同学": "J(3,4,5)→7", "王同学": "J(3,4)→7"}}), chen_j_id),
         )
@@ -553,10 +561,10 @@ def seed_demo() -> None:
         ).fetchone()["exercise_id"]
         for sid in (lin_id, wang_id, chen_s_id, zhao_id, zhou_id, wu_id):
             conn.execute("INSERT INTO exercise_target (exercise_id, student_id) VALUES (%s,%s)", (ex1, sid))
-        for sid in (wang_id, chen_s_id):
+        for sid in (lin_id, wang_id, chen_s_id):
             conn.execute("INSERT INTO exercise_target (exercise_id, student_id) VALUES (%s,%s)", (ex2, sid))
 
-        # 9. Seed historical completed attempts + real domain evaluations + mastery + stats
+        # 9. Seed rich multi-attempt practice history + real domain evaluations + mastery + stats
         base_tm_items = [
             SpanItem(iid, k, s, e, lmap[c], c, next(x[2] for x in V12_LABELS if x[1]==c), c.split("-")[0], sq, "LABELED", t, "")
             for (iid, sq, k, c), (s, e, t, _, _) in zip(sp_tm, tm_spans)
@@ -568,18 +576,11 @@ def seed_demo() -> None:
         ]
         seq_tm = {sp_tm_s[k]: k for k in sp_tm_s}
 
-        student_tweaks = [
-            (lin_id, {2: "GM-I"}, True, 1),
-            (wang_id, {2: "GM-L"}, False, 2),
-            (chen_s_id, {2: "GM-L", 4: "GF"}, False, 3),
-            (zhao_id, {}, True, 2),
-            (zhou_id, {2: "GM-L"}, True, 1),
-        ]
-        for sid, tweak, match_ok, days_ago in student_tweaks:
+        def record_tm_attempt(ex_ref, att_no, sid, tweak, match_ok, j_ok, days_ago, spent=760):
             sub_t = now - timedelta(days=days_ago)
             att_id = conn.execute(
-                "INSERT INTO attempt (exercise_id, std_id, student_id, attempt_no, scope, prop_status, status, is_late, started_at, submitted_at, spent_sec) VALUES (%s,%s,%s,1,'BOTH','SUBMITTED','SUBMITTED',false,%s,%s,%s) RETURNING attempt_id",
-                (ex1, std_tm, sid, sub_t - timedelta(minutes=14), sub_t, 820),
+                "INSERT INTO attempt (exercise_id, std_id, student_id, attempt_no, scope, prop_status, status, is_late, started_at, submitted_at, spent_sec) VALUES (%s,%s,%s,%s,'BOTH','SUBMITTED','SUBMITTED',false,%s,%s,%s) RETURNING attempt_id",
+                (ex_ref, std_tm, sid, att_no, sub_t - timedelta(seconds=spent), sub_t, spent),
             ).fetchone()["attempt_id"]
             my_spans = [(s, e, t, k, tweak.get(i, c)) for i, (s, e, t, k, c) in enumerate(tm_spans)]
             atp_ids = insert_prop_items(conn, "attempt_prop", "attempt_id", att_id, my_spans, lmap)
@@ -587,13 +588,14 @@ def seed_demo() -> None:
                 SpanItem(iid, k, s, e, lmap[c], c, next(x[2] for x in V12_LABELS if x[1]==c), c.split("-")[0], sq, "LABELED", t, "")
                 for (iid, sq, k, c), (s, e, t, _, _) in zip(atp_ids, my_spans)
             ]
-            insert_rel(conn, "attempt_rel", "attempt_rel_arg", "attempt_id", att_id, "std_prop_id", "S", [sp_tm_s[1]], "PROP", sp_tm_s[2])
-            insert_rel(conn, "attempt_rel", "attempt_rel_arg", "attempt_id", att_id, "std_prop_id", "J", [sp_tm_s[3], sp_tm_s[4]], "PROP", sp_tm_s[5])
+            j_code = "J" if j_ok else "M"
             m_code = "M" if match_ok else "J"
+            insert_rel(conn, "attempt_rel", "attempt_rel_arg", "attempt_id", att_id, "std_prop_id", "S", [sp_tm_s[1]], "PROP", sp_tm_s[2])
+            insert_rel(conn, "attempt_rel", "attempt_rel_arg", "attempt_id", att_id, "std_prop_id", j_code, [sp_tm_s[3], sp_tm_s[4]], "PROP", sp_tm_s[5])
             insert_rel(conn, "attempt_rel", "attempt_rel_arg", "attempt_id", att_id, "std_prop_id", m_code, [sp_tm_s[2], sp_tm_s[3]], "PROP", sp_tm_s[5])
             my_rels = [
                 RelRecord(11, "S", (sp_tm_s[1],), "PROP", sp_tm_s[2]),
-                RelRecord(12, "J", (sp_tm_s[3], sp_tm_s[4]), "PROP", sp_tm_s[5]),
+                RelRecord(12, j_code, (sp_tm_s[3], sp_tm_s[4]), "PROP", sp_tm_s[5]),
                 RelRecord(13, m_code, (sp_tm_s[2], sp_tm_s[3]), "PROP", sp_tm_s[5]),
             ]
             p_rows, p_rate, p_st = compare_propositions(tm_r, my_items, base_tm_items)
@@ -602,15 +604,14 @@ def seed_demo() -> None:
                 "INSERT INTO evaluation (source_type, attempt_id, user_id, stage, std_id, prop_rate, rel_rate, summary, evaluated_at) VALUES ('PRACTICE',%s,%s,'BOTH',%s,%s,%s,%s,%s) RETURNING eval_id",
                 (att_id, sid, std_tm, p_rate, r_rate, Jsonb({"prop": p_st, "rel": r_st}), sub_t),
             ).fetchone()["eval_id"]
-            all_rows = p_rows + r_rows
-            for idx, dr in enumerate(all_rows, start=1):
+            for idx, dr in enumerate(p_rows + r_rows, start=1):
                 if dr.subject == "PROP":
                     kid = kp_by_code.get(dr.std_code or dr.my_code, kp_li)
                     if dr.diff_type == "LABEL_DIFF" and {dr.std_code, dr.my_code} == {"GM-I", "GM-L"}:
                         kid = kp_li
                 else:
                     kid = kp_by_code.get(f"REL:{dr.std_code or dr.my_code}", kp_jm)
-                    if dr.diff_type == "REL_TYPE_DIFF" and dr.std_code == "M" and dr.my_code == "J":
+                    if dr.diff_type == "REL_TYPE_DIFF" and {dr.std_code, dr.my_code} == {"M", "J"}:
                         kid = kp_jm
                 conn.execute(
                     "INSERT INTO diff_item (eval_id, item_no, subject, diff_type, is_match, ref_notation, std_label_id, my_label_id, std_text, my_text, quote_snippet, kp_id, hint) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -627,6 +628,24 @@ def seed_demo() -> None:
                     """,
                     (sub_t.date(), sid, kid, 1 if dr.is_match else 0),
                 )
+
+        # 课后练习 1（每位学生 1 次，含典型易混差异）
+        record_tm_attempt(ex1, 1, lin_id, {2: "GM-L"}, False, True, 1, 680)
+        record_tm_attempt(ex1, 1, wang_id, {2: "GM-L"}, False, False, 2, 820)
+        record_tm_attempt(ex1, 1, chen_s_id, {2: "GM-L", 4: "GF"}, False, False, 3, 910)
+        record_tm_attempt(ex1, 1, zhao_id, {}, True, True, 2, 640)
+        record_tm_attempt(ex1, 1, zhou_id, {2: "GM-L"}, True, True, 1, 790)
+
+        # 自由练习多轮历史（让个人掌握度与班级学情同时呈现 已掌握/一般/薄弱/样本不足 四档）
+        record_tm_attempt(None, 1, lin_id, {2: "GM-L", 6: "SM-C"}, False, True, 6, 940)
+        record_tm_attempt(None, 2, lin_id, {2: "GM-L", 4: "GF"}, True, False, 4, 780)
+        record_tm_attempt(None, 3, lin_id, {}, True, True, 2, 590)
+        record_tm_attempt(None, 1, wang_id, {2: "GM-L", 6: "SM-C"}, False, True, 5, 880)
+        record_tm_attempt(None, 2, wang_id, {2: "GM-L"}, False, False, 3, 810)
+        record_tm_attempt(None, 1, chen_s_id, {2: "GM-L", 6: "GM-I"}, False, False, 4, 960)
+        record_tm_attempt(None, 1, zhao_id, {2: "GM-L"}, False, True, 5, 720)
+        record_tm_attempt(None, 2, zhao_id, {}, True, True, 3, 610)
+        record_tm_attempt(None, 1, zhou_id, {4: "GF"}, False, True, 4, 830)
 
         # 重算 mastery_record
         pairs = conn.execute(
@@ -651,13 +670,22 @@ def seed_demo() -> None:
                 (pr["user_id"], pr["kp_id"], mr.window_cnt, mr.window_correct_cnt, mr.total_cnt, mr.master_rate, mr.level, last_err),
             )
 
+        # 林同学指南阅读进度（8/17）
+        for code in ("NA-1", "NA-2", "NA-3", "SF", "GF", "SM-N", "GM-L", "GM-I"):
+            conn.execute(
+                "INSERT INTO label_read_progress (user_id, version_id, label_id) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                (lin_id, v12_id, lmap[code]),
+            )
+
         # 10. Notifications, feedback & audit logs
         notifs = [
             (lin_id, "GUIDE_PUBLISHED", "标注指南 v1.2 已发布", "新增 6 类非论证成分，「合同及合同解释」由 GM-C 移至 SM-C。", "#guides-learn"),
             (lin_id, "TASK_ASSIGNED", "收到新标注任务", "李老师分配了《（2023）民终 1234 号》，请完成命题标注并提交。", f"#annotate-prop/{tc_1234}"),
-            (lin_id, "STAGE_FINALIZED", "可以开始关系标注", "《（2023）行终 45 号》命题已定稿，请进入关系标注工作台。", f"#annotate-rel/{tc_45}"),
+            (lin_id, "EXERCISE_PUBLISHED", "收到新针对性练习", "李老师布置了《组合与匹配关系专项训练》，请前往练习中心完成。", "#practice"),
             (chen_j_id, "PROP_ALL_SUBMITTED", "有文书待命题裁定", "《（2023）知民终 21 号》3 位标注员均已提交命题标注。", f"#adjudicate-prop/{tc_21}"),
             (chen_j_id, "REL_ALL_SUBMITTED", "有文书待关系裁定", "《（2023）民终 88 号》关系标注已全员提交。", f"#adjudicate-rel/{tc_88}"),
+            (li_id, "FEEDBACK", "收到指南修订建议", "陈老师在裁定过程中建议：在 GM-I 中补充一条关于司法解释适用范围的反例。", "#notifications"),
+            (li_id, "EXPORT_READY", "第一批合同纠纷任务已全部定稿", "《合同纠纷案例标注（第一批）》已全部完成关系裁定，可前往成果导出中心打包 ZIP。", "#exports"),
         ]
         for uid, et, title, content, link in notifs:
             conn.execute(
@@ -670,6 +698,23 @@ def seed_demo() -> None:
             (v12_id, chen_j_id, li_id),
         )
         conn.execute(
+            "INSERT INTO feedback_message (msg_type, ref_id, sender_id, receiver_id, content) VALUES ('DIFF_Q', %s, %s, %s, '老师您好，商标权练习中「据此，在网店商品详情页中突出使用他人商标…」为何标为 GM-I 而不是 GM-L？')",
+            (ex1, wang_id, li_id),
+        )
+        # 预排队一条已定稿任务的真实导出记录，由 Worker 启动后自动打包 ZIP（含 JSON/Excel/SVG/PNG）
+        conn.execute(
+            """
+            INSERT INTO export_record (task_id, operator_id, case_ids, options, file_name, status, progress)
+            VALUES (%s, %s, %s, %s, 'export_合同纠纷案例标注_第一批_演示包.zip', 'PENDING', 0)
+            """,
+            (
+                t_done,
+                li_id,
+                Jsonb([cid_1180]),
+                Jsonb({"json": True, "excel": True, "svg": True, "png": True, "jpg": False, "include_raw": False, "include_guide": True}),
+            ),
+        )
+        conn.execute(
             "INSERT INTO audit_log (user_id, role_code, action, target_type, target_id, detail) VALUES (%s,'TEACHER','PUBLISH_GUIDE','guide_version',%s,'{\"version\":\"v1.2\"}'::jsonb)",
             (li_id, str(v12_id)),
         )
@@ -677,15 +722,17 @@ def seed_demo() -> None:
             "INSERT INTO audit_log (user_id, role_code, action, target_type, target_id, detail) VALUES (%s,'TEACHER','PUBLISH_TASK','task',%s,'{\"name\":\"技术秘密案例标注（第二批）\"}'::jsonb)",
             (li_id, str(t_active)),
         )
-        # 触发已定稿文书 tc_1180 的 UC18 自查评判生成（由 worker 异步处理或直接就绪）
-        conn.execute(
-            "INSERT INTO outbox_event (event_type, dedup_key, payload, status) VALUES ('STAGE_FINALIZED', %s, %s, 'PENDING') ON CONFLICT DO NOTHING",
-            (f"tc:{tc_1180}:final:PROP", Jsonb({"tcId": tc_1180, "stage": "PROP"})),
-        )
-        conn.execute(
-            "INSERT INTO outbox_event (event_type, dedup_key, payload, status) VALUES ('STAGE_FINALIZED', %s, %s, 'PENDING') ON CONFLICT DO NOTHING",
-            (f"tc:{tc_1180}:final:REL", Jsonb({"tcId": tc_1180, "stage": "REL"})),
-        )
+        # 触发已定稿阶段的 UC18 自查评判生成（含 caseNo，由 worker 异步处理）
+        for tc_ref, stg, cno in (
+            (tc_45, "PROP", "（2023）行终 45 号"),
+            (tc_88, "PROP", "（2023）民终 88 号"),
+            (tc_1180, "PROP", "（2022）民初 1180 号"),
+            (tc_1180, "REL", "（2022）民初 1180 号"),
+        ):
+            conn.execute(
+                "INSERT INTO outbox_event (event_type, dedup_key, payload, status) VALUES ('STAGE_FINALIZED', %s, %s, 'PENDING') ON CONFLICT DO NOTHING",
+                (f"tc:{tc_ref}:final:{stg}", Jsonb({"tcId": tc_ref, "stage": stg, "caseNo": cno})),
+            )
         conn.commit()
         print("[seed_demo] completed successfully!")
         print("[seed_demo] Demo password for seeded users: Demo1234 (e.g. T001 李老师, T002 陈老师, 2026001 林同学)")

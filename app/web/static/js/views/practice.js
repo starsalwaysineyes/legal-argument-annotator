@@ -59,8 +59,8 @@ export async function renderPracticeHub(ctx) {
             <tbody>
               ${d.formal_reviews.map((r) => `<tr>
                 <td><b>${esc(r.case_no)}</b><div class="small muted">${esc(r.task_name)}</div></td>
-                <td>${r.prop_eval_id ? `<a class="tag success" href="#eval/${r.prop_eval_id}">${r.prop_rate ?? '—'}% 查看</a>` : '<span class="muted small">生成中</span>'}</td>
-                <td>${r.rel_eval_id ? `<a class="tag success" href="#eval/${r.rel_eval_id}">${r.rel_rate ?? '—'}% 查看</a>` : '<span class="muted small">未定稿</span>'}</td>
+                <td>${r.prop_eval_id ? `<a class="tag success" href="#eval/${r.prop_eval_id}">${r.prop_rate ?? '—'}% 查看</a>` : (r.has_prop_sub ? '<span class="muted small">生成中</span>' : '<span class="muted small">未参与</span>')}</td>
+                <td>${r.rel_eval_id ? `<a class="tag success" href="#eval/${r.rel_eval_id}">${r.rel_rate ?? '—'}% 查看</a>` : (r.stage !== 'COMPLETED' ? '<span class="muted small">未定稿</span>' : (r.has_rel_sub ? '<span class="muted small">生成中</span>' : '<span class="muted small">未参与</span>'))}</td>
               </tr>`).join('')}
             </tbody>
           </table></div>
@@ -232,28 +232,36 @@ export async function renderEvaluation(ctx, evalId) {
       <div class="stat danger"><span class="k">差异错题数</span><span class="v">${diffs.filter((x) => !x.is_match).length}</span><span class="s">已自动归因知识点</span></div>
     </div>
     <div class="card">
-      <div class="card-head"><h2>逐项差异明细（差异项优先置顶）</h2></div>
+      <div class="card-head">
+        <h2>逐项差异明细（差异项优先置顶）</h2>
+        <div class="right"><label class="small center muted2" style="cursor:pointer;"><input type="checkbox" id="ev-only-err" /> 仅看差异错题 (${diffs.filter((x) => !x.is_match).length})</label></div>
+      </div>
       <div class="tbl-wrap">
         <table class="data">
           <thead><tr><th>类型</th><th>位置/符号</th><th>结果</th><th>标准/定稿</th><th>我的标注</th><th>归因知识点</th><th>原文/提示</th></tr></thead>
-          <tbody>
-            ${diffs.map((x) => {
-              const t = dtMap[x.diff_type] || ['plain', x.diff_type];
-              return `<tr>
-                <td><span class="tag plain">${x.subject === 'PROP' ? '命题' : '关系'}</span></td>
-                <td class="mono small">${esc(x.ref_notation)}</td>
-                <td><span class="tag ${t[0]}">${t[1]}</span></td>
-                <td class="small"><b>${esc(x.std_text)}</b></td>
-                <td class="small">${esc(x.my_text)}</td>
-                <td class="small"><span class="tag info">${esc(x.kp_name)}</span></td>
-                <td class="small muted2">${esc((x.quote_snippet || '').slice(0, 60))}${x.hint ? `<div style="color:var(--warning);">${esc(x.hint)}</div>` : ''}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
+          <tbody id="ev-tbody"></tbody>
         </table>
       </div>
     </div>
   `;
+
+  const paintRows = (onlyErr = false) => {
+    const shown = onlyErr ? diffs.filter((x) => !x.is_match) : diffs;
+    ctx.body.querySelector('#ev-tbody').innerHTML = shown.map((x) => {
+      const t = dtMap[x.diff_type] || ['plain', x.diff_type];
+      return `<tr>
+        <td><span class="tag plain">${x.subject === 'PROP' ? '命题' : '关系'}</span></td>
+        <td class="mono small nowrap">${esc(x.ref_notation)}</td>
+        <td><span class="tag ${t[0]}">${t[1]}</span></td>
+        <td class="small"><b>${esc(x.std_text)}</b></td>
+        <td class="small">${esc(x.my_text)}</td>
+        <td class="small"><span class="tag info">${esc(x.kp_name)}</span></td>
+        <td class="small muted2">${esc((x.quote_snippet || '').slice(0, 60))}${x.hint ? `<div style="color:var(--warning);">${esc(x.hint)}</div>` : ''}</td>
+      </tr>`;
+    }).join('') || `<tr><td colspan="7">${renderEmpty('全部完全一致，没有差异项！')}</td></tr>`;
+  };
+  paintRows(false);
+  ctx.body.querySelector('#ev-only-err').onchange = (e) => paintRows(e.target.checked);
 
   document.getElementById('ev-ask').onclick = () => {
     openModal({

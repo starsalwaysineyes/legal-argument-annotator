@@ -59,6 +59,87 @@ function clip(x1, y1, x2, y2, margin) {
   return [x2 - (dx / d) * margin, y2 - (dy / d) * margin];
 }
 
+/** 轻量客户端分层自动布局（结论在上、前提在下），供裁定预览等场景使用。 */
+export function quickAutoLayout(props, rels) {
+  const ids = (props || []).map((p) => p.item_id);
+  const seq = new Map((props || []).map((p) => [p.item_id, p.seq_no || p.item_id]));
+  const idSet = new Set(ids);
+  const byRel = new Map((rels || []).map((r) => [r.rel_id, r]));
+  const out = new Map(ids.map((u) => [u, []]));
+  const undir = new Map(ids.map((u) => [u, new Set()]));
+  const addEdge = (u, v) => {
+    if (!idSet.has(u) || !idSet.has(v) || u === v) return;
+    if (!out.get(u).includes(v)) out.get(u).push(v);
+    undir.get(u).add(v); undir.get(v).add(u);
+  };
+  for (const r of rels || []) {
+    const prems = (r.premise_prop_ids || []).filter((id) => idSet.has(id));
+    if (r.target_type === 'PROP' && idSet.has(r.target_prop_id)) {
+      prems.forEach((p) => addEdge(p, r.target_prop_id));
+    } else if (r.target_type === 'REL' && byRel.has(r.target_rel_id)) {
+      const tr = byRel.get(r.target_rel_id);
+      const anc = idSet.has(tr.target_prop_id) ? tr.target_prop_id : (tr.premise_prop_ids || [])[0];
+      prems.forEach((p) => addEdge(p, anc));
+    } else if (r.target_type === 'NONE' && prems.length >= 2) {
+      for (let i = 0; i < prems.length - 1; i++) {
+        undir.get(prems[i]).add(prems[i + 1]); undir.get(prems[i + 1]).add(prems[i]);
+      }
+    }
+  }
+  const seen = new Set();
+  const comps = [];
+  for (const u of [...ids].sort((a, b) => seq.get(a) - seq.get(b))) {
+    if (seen.has(u)) continue;
+    const comp = []; const q = [u]; seen.add(u);
+    while (q.length) {
+      const c = q.shift(); comp.push(c);
+      for (const nb of undir.get(c)) if (!seen.has(nb)) { seen.add(nb); q.push(nb); }
+    }
+    comps.push(comp);
+  }
+  const multi = comps.filter((c) => c.length > 1).sort((a, b) => b.length - a.length);
+  const singles = comps.filter((c) => c.length === 1).map((c) => c[0]).sort((a, b) => seq.get(a) - seq.get(b));
+  const pos = {};
+  let cx = 70;
+  let maxY = 180;
+  for (const comp of multi) {
+    const layer = new Map();
+    const vis = new Set();
+    const getL = (u) => {
+      if (layer.has(u)) return layer.get(u);
+      if (vis.has(u)) return 0;
+      vis.add(u);
+      const nxt = out.get(u).filter((v) => comp.includes(v));
+      const lv = nxt.length ? Math.max(...nxt.map((v) => getL(v) + 1)) : 0;
+      layer.set(u, lv);
+      return lv;
+    };
+    comp.forEach(getL);
+    const maxL = Math.max(0, ...layer.values());
+    const rows = Array.from({ length: maxL + 1 }, (_, lv) =>
+      comp.filter((u) => layer.get(u) === lv).sort((a, b) => seq.get(a) - seq.get(b))
+    );
+    const cw = Math.max(1, Math.max(...rows.map((r) => r.length)) - 1) * 105;
+    rows.forEach((row, lv) => {
+      const rw = Math.max(0, row.length - 1) * 105;
+      const ox = cx + (cw - rw) / 2;
+      row.forEach((u, i) => { pos[String(u)] = { x: ox + i * 105, y: 70 + lv * 100 }; });
+    });
+    maxY = Math.max(maxY, 70 + maxL * 100);
+    cx += cw + 120;
+  }
+  if (singles.length) {
+    if (!multi.length) {
+      const cols = Math.max(2, Math.min(6, singles.length));
+      singles.forEach((u, i) => { pos[String(u)] = { x: 70 + (i % cols) * 95, y: 75 + Math.floor(i / cols) * 85 }; });
+    } else {
+      const rc = Math.max(2, Math.min(4, Math.floor((maxY - 70) / 76) + 1));
+      singles.forEach((u, i) => { pos[String(u)] = { x: cx + Math.floor(i / rc) * 86, y: 70 + (i % rc) * 76 }; });
+    }
+  }
+  return pos;
+}
+
 export class ArgumentGraph {
   constructor(container, opts = {}) {
     this.container = container;
@@ -124,8 +205,7 @@ export class ArgumentGraph {
       <button data-act="zoom-in" title="放大">＋</button>
       <button data-act="zoom-out" title="缩小">－</button>
       <button data-act="fit" title="适应画布">适应</button>
-      <button data-act="auto" title="自动分层布局">自动布局</button>
-      <button data-act="undo" title="撤销上次布局">撤销</button>
+      ${!this.readonly && this.onAutoLayout ? '<button data-act="auto" title="自动分层布局">自动布局</button><button data-act="undo" title="撤销上次布局">撤销</button>' : ''}
     `;
     hud.onclick = (e) => {
       const btn = e.target.closest('button');
@@ -204,7 +284,10 @@ export class ArgumentGraph {
       i++;
     }
     this.render();
-    if (fit) this.fitView();
+    if (fit) {
+      this.fitView();
+      requestAnimationFrame(() => requestAnimationFrame(() => this.fitView()));
+    }
   }
 
   setSelection({ propId = null, relId = null, pendingPremises = null, focusPropId = undefined }) {
@@ -228,15 +311,19 @@ export class ArgumentGraph {
     const ch = Math.max(220, rect.height);
     const xs = this.props.map((p) => this.positions[String(p.item_id)].x);
     const ys = this.props.map((p) => this.positions[String(p.item_id)].y);
-    const minX = Math.min(...xs) - 70;
-    const maxX = Math.max(...xs) + 70;
-    const minY = Math.min(...ys) - 60;
-    const maxY = Math.max(...ys) + 60;
+    const minX = Math.min(...xs) - 56;
+    const maxX = Math.max(...xs) + 56;
+    const minY = Math.min(...ys) - 48;
+    const maxY = Math.max(...ys) + 48;
     const bw = Math.max(120, maxX - minX);
     const bh = Math.max(120, maxY - minY);
-    this.scale = Math.max(0.35, Math.min(1.4, Math.min((cw - 40) / bw, (ch - 50) / bh)));
+    const topPad = 46;
+    const botPad = 44;
+    const availW = Math.max(120, cw - 32);
+    const availH = Math.max(100, ch - topPad - botPad);
+    this.scale = Math.max(0.35, Math.min(1.35, Math.min(availW / bw, availH / bh)));
     this.tx = (cw - bw * this.scale) / 2 - minX * this.scale;
-    this.ty = (ch - bh * this.scale) / 2 - minY * this.scale;
+    this.ty = topPad + (availH - bh * this.scale) * 0.44 - minY * this.scale;
     this._applyTransform();
   }
 
@@ -289,8 +376,10 @@ export class ArgumentGraph {
       const y1 = Math.max(...pts.map((p) => p[1])) + NH / 2 + 12;
       const mx = (x0 + x1) / 2;
       const my = (y0 + y1) / 2;
+      const isGhost = !!r._ghost;
       const g = svgEl('g', {
         class: `graph-edge${this.selectedRelId === r.rel_id ? ' selected' : ''}${this.focusPropId && !focusRels.has(r.rel_id) ? ' dim' : ''}`,
+        style: isGhost ? 'opacity:0.58;' : null,
       });
       g.appendChild(svgEl('rect', {
         class: 'edge-main', x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 10,
@@ -321,8 +410,10 @@ export class ArgumentGraph {
         tMargin = 10;
       } else continue;
 
+      const isGhost = !!r._ghost;
       const g = svgEl('g', {
         class: `graph-edge${this.selectedRelId === r.rel_id ? ' selected' : ''}${this.focusPropId && !focusRels.has(r.rel_id) ? ' dim' : ''}`,
+        style: isGhost ? 'opacity:0.58;' : null,
       });
       if (r.rel_code === 'J' || r.rel_code === 'M' || pPts.length > 1) {
         const ax = pPts.reduce((s, p) => s + p[0], 0) / pPts.length;

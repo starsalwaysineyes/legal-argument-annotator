@@ -2,7 +2,7 @@
  * 成果导出中心：异步 ZIP 打包（JSON / 两表 Excel / SVG / PNG / JPG + 指南原文件 + 匿名原始标注）。
  */
 import { api } from '../api.js';
-import { esc, fmtBytes, fmtTime, renderEmpty, toast } from '../ui.js';
+import { apiUrl, esc, fmtBytes, fmtTime, renderEmpty, toast } from '../ui.js';
 
 export async function renderExports(ctx) {
   ctx.setHeader('成果导出中心', '仅导出已完成关系裁定的只读定稿快照，由后台 Worker 异步打包');
@@ -28,7 +28,7 @@ export async function renderExports(ctx) {
               <td style="min-width:140px;"><span class="tag ${t[0]}">${t[1]} ${x.progress}%</span><div class="bar" style="margin-top:4px;"><i class="${t[0]}" style="width:${x.progress}%"></i></div>${x.error_msg ? `<div class="small" style="color:var(--danger);">${esc(x.error_msg)}</div>` : ''}</td>
               <td class="small muted">${fmtBytes(x.size_bytes)}</td>
               <td class="small muted">${fmtTime(x.created_at)}</td>
-              <td>${x.status === 'DONE' ? `<a class="btn btn-primary btn-sm" href="/api/exports/${x.ex_id}/download">下载 ZIP</a>` : '—'}</td>
+              <td>${x.status === 'DONE' ? `<a class="btn btn-primary btn-sm" href="${apiUrl(`/api/exports/${x.ex_id}/download`)}">下载 ZIP</a>` : '—'}</td>
             </tr>`;
           }).join('')}
         </tbody>

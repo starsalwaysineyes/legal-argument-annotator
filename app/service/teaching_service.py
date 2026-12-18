@@ -372,6 +372,8 @@ def list_practice_hub(conn: Connection, user: dict) -> dict[str, Any]:
     reviews = conn.execute(
         """
         SELECT tc.tc_id, tc.stage, c.case_no, c.title, t.name AS task_name,
+               EXISTS(SELECT 1 FROM annotation_prop ap WHERE ap.tc_id = tc.tc_id AND ap.annotator_id = %s AND ap.status = 'SUBMITTED') AS has_prop_sub,
+               EXISTS(SELECT 1 FROM annotation_rel ar WHERE ar.tc_id = tc.tc_id AND ar.annotator_id = %s AND ar.status = 'SUBMITTED') AS has_rel_sub,
                (SELECT ev.eval_id FROM evaluation ev WHERE ev.tc_id = tc.tc_id AND ev.user_id = %s AND ev.stage = 'PROP' AND ev.source_type = 'FORMAL' LIMIT 1) AS prop_eval_id,
                (SELECT ev.prop_rate FROM evaluation ev WHERE ev.tc_id = tc.tc_id AND ev.user_id = %s AND ev.stage = 'PROP' AND ev.source_type = 'FORMAL' LIMIT 1) AS prop_rate,
                (SELECT ev.eval_id FROM evaluation ev WHERE ev.tc_id = tc.tc_id AND ev.user_id = %s AND ev.stage = 'REL' AND ev.source_type = 'FORMAL' LIMIT 1) AS rel_eval_id,
@@ -383,7 +385,7 @@ def list_practice_hub(conn: Connection, user: dict) -> dict[str, Any]:
          WHERE ta.user_id = %s AND tc.stage IN ('REL_ANNOTATING','WAIT_REL_JUDGE','COMPLETED')
          ORDER BY tc.tc_id DESC
         """,
-        (uid, uid, uid, uid, uid),
+        (uid, uid, uid, uid, uid, uid, uid),
     ).fetchall()
 
     return {

@@ -3,7 +3,7 @@
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { closeModal, esc, fmtBytes, fmtTime, openModal, renderEmpty, toast } from '../ui.js';
+import { apiUrl, closeModal, esc, fmtBytes, fmtTime, openDemoMailboxModal, openModal, renderEmpty, toast } from '../ui.js';
 
 export async function renderNotifications(ctx) {
   ctx.setHeader('通知与反馈中心', '站内事件通知与师生反馈/提问记录', '<button class="btn btn-secondary btn-sm" id="nf-all">全部标为已读</button>');
@@ -107,7 +107,7 @@ export async function renderAdmin(ctx) {
             <h2>用户列表（${users.length}）</h2>
             ${isAdmin ? `
               <div class="right">
-                <a class="btn btn-secondary btn-sm" href="/api/users/import-template">下载导入模板</a>
+                <a class="btn btn-secondary btn-sm" href="${apiUrl('/api/users/import-template')}">下载导入模板</a>
                 <button class="btn btn-secondary btn-sm" id="u-imp">批量导入</button>
                 <button class="btn btn-primary btn-sm" id="u-new">新建用户</button>
               </div>
@@ -123,6 +123,7 @@ export async function renderAdmin(ctx) {
                 <td><div class="wrap">${(u.roles || []).map((r) => `<span class="tag plain">${esc(r)}</span>`).join('')}</div></td>
                 <td><span class="tag ${u.status === 'ACTIVE' ? 'success' : 'danger'}">${u.status === 'ACTIVE' ? '启用' : '停用'}</span></td>
                 ${isAdmin ? `<td class="nowrap">
+                  <button class="btn btn-secondary btn-sm u-edit" data-id="${u.user_id}">改角色</button>
                   <button class="btn btn-secondary btn-sm u-toggle" data-id="${u.user_id}" data-st="${u.status}">${u.status === 'ACTIVE' ? '停用' : '启用'}</button>
                   <button class="btn btn-secondary btn-sm u-rst" data-id="${u.user_id}">重置密码</button>
                 </td>` : ''}
@@ -132,6 +133,24 @@ export async function renderAdmin(ctx) {
         </div>
       `;
       if (isAdmin) {
+        ctx.body.querySelectorAll('.u-edit').forEach((b) => {
+          b.onclick = () => {
+            const u = users.find((x) => x.user_id === Number(b.dataset.id));
+            openModal({
+              title: `编辑角色 · ${u.name}`,
+              bodyHtml: `<div class="wrap">${['ADMIN', 'TEACHER', 'JUDGE', 'ANNOTATOR', 'STUDENT'].map((r) => `<label class="small center" style="margin-right:10px;"><input type="checkbox" class="eu-role" value="${r}" ${(u.roles || []).includes(r) ? 'checked' : ''} /> ${r}</label>`).join('')}</div>`,
+              footHtml: '<button class="btn btn-secondary" id="eu-c">取消</button><button class="btn btn-primary" id="eu-ok">保存</button>',
+              onMount: (m) => {
+                m.querySelector('#eu-c').onclick = closeModal;
+                m.querySelector('#eu-ok').onclick = async () => {
+                  const roles = [...m.querySelectorAll('.eu-role:checked')].map((x) => x.value);
+                  try { await api.patch(`/api/users/${u.user_id}`, { roles }); toast('角色已更新', 'success'); closeModal(); paint(); }
+                  catch (e) { toast(e.message, 'danger'); }
+                };
+              },
+            });
+          };
+        });
         ctx.body.querySelectorAll('.u-toggle').forEach((b) => {
           b.onclick = async () => {
             try {
@@ -234,12 +253,37 @@ export async function renderAdmin(ctx) {
       };
       ctx.body.querySelectorAll('.cl-mem').forEach((b) => {
         b.onclick = async () => {
-          const r = await api.get(`/api/classes/${b.dataset.id}/members`);
+          const cid = b.dataset.id;
+          const [r, uRes] = await Promise.all([api.get(`/api/classes/${cid}/members`), api.get('/api/users?status=ACTIVE&page_size=200')]);
+          const memIds = new Set((r.items || []).map((x) => x.user_id));
+          const cands = (uRes.items || []).filter((u) => !memIds.has(u.user_id));
           openModal({
             title: `班级成员 · ${b.dataset.name}`,
-            bodyHtml: `<table class="data"><thead><tr><th>学号</th><th>姓名</th><th>邮箱</th></tr></thead><tbody>${(r.items || []).map((u) => `<tr><td class="mono">${esc(u.user_no)}</td><td>${esc(u.name)}</td><td class="small muted2">${esc(u.email)}</td></tr>`).join('')}</tbody></table>`,
+            size: 'lg',
+            bodyHtml: `
+              ${cands.length ? `
+                <div class="row" style="gap:8px;">
+                  <select class="inp" id="cm-add-u">${cands.map((u) => `<option value="${u.user_id}">${esc(u.name)} (${esc(u.user_no)})</option>`).join('')}</select>
+                  <button class="btn btn-primary btn-sm nowrap" id="cm-add-btn">添加成员</button>
+                </div>
+              ` : ''}
+              <table class="data"><thead><tr><th>学号</th><th>姓名</th><th>邮箱</th><th></th></tr></thead><tbody>${(r.items || []).map((u) => `<tr><td class="mono">${esc(u.user_no)}</td><td>${esc(u.name)}</td><td class="small muted2">${esc(u.email)}</td><td><button class="btn-ghost btn-sm cm-rm" data-uid="${u.user_id}" style="color:var(--danger);">移出</button></td></tr>`).join('')}</tbody></table>
+            `,
             footHtml: `<button class="btn btn-primary" id="cm-c">关闭</button>`,
-            onMount: (m) => { m.querySelector('#cm-c').onclick = closeModal; },
+            onMount: (m) => {
+              m.querySelector('#cm-c').onclick = () => { closeModal(); paint(); };
+              const ab = m.querySelector('#cm-add-btn');
+              if (ab) ab.onclick = async () => {
+                await api.post(`/api/classes/${cid}/members`, { user_id: Number(m.querySelector('#cm-add-u').value) });
+                toast('已添加成员', 'success'); closeModal(); b.click();
+              };
+              m.querySelectorAll('.cm-rm').forEach((rb) => {
+                rb.onclick = async () => {
+                  await api.delete(`/api/classes/${cid}/members/${rb.dataset.uid}`);
+                  toast('已移出', 'info'); closeModal(); b.click();
+                };
+              });
+            },
           });
         };
       });
@@ -266,7 +310,10 @@ export async function renderAdmin(ctx) {
           <div class="card">
             <div class="card-head">
               <h2>数据库与文件备份</h2>
-              <button class="btn btn-primary btn-sm" id="bk-run">立即手动备份</button>
+              <div class="right">
+                ${window.__APP_CONFIG__?.showDemoHint ? '<button class="btn btn-secondary btn-sm" id="bk-mail">模拟邮件箱</button>' : ''}
+                <button class="btn btn-primary btn-sm" id="bk-run">立即手动备份</button>
+              </div>
             </div>
             <div class="tbl-wrap"><table class="data">
               <thead><tr><th>方式</th><th>状态</th><th>大小</th><th>时间</th></tr></thead>
@@ -300,6 +347,8 @@ export async function renderAdmin(ctx) {
           toast('参数已更新', 'success');
         };
       });
+      const bm = ctx.body.querySelector('#bk-mail');
+      if (bm) bm.onclick = openDemoMailboxModal;
       ctx.body.querySelector('#bk-run').onclick = async (e) => {
         e.target.disabled = true;
         e.target.textContent = '备份中…';

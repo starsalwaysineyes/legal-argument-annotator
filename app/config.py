@@ -19,6 +19,7 @@ def _as_bool(val: str | None, default: bool = False) -> bool:
 @dataclass(frozen=True)
 class Settings:
     app_env: str
+    app_base_path: str
     secret_key: str
     database_url: str
     data_dir: Path
@@ -39,8 +40,14 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         max_mb = int(os.environ.get("MAX_UPLOAD_MB", "20"))
+        raw_bp = (os.environ.get("APP_BASE_PATH") or "").strip()
+        if raw_bp and raw_bp != "/":
+            base_path = "/" + raw_bp.strip("/")
+        else:
+            base_path = ""
         return cls(
             app_env=os.environ.get("APP_ENV", "development"),
+            app_base_path=base_path,
             secret_key=os.environ.get("SECRET_KEY", "dev-insecure-secret-key"),
             database_url=os.environ.get(
                 "DATABASE_URL",

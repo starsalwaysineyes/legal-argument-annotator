@@ -3,7 +3,7 @@
  */
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { closeModal, confirmModal, esc, fmtDate, openModal, renderEmpty, toast, toneOf } from '../ui.js';
+import { apiUrl, closeModal, confirmModal, esc, fmtDate, openModal, renderEmpty, toast, toneOf } from '../ui.js';
 
 export async function renderGuides(ctx) {
   const canEdit = (store.user.roles || []).some((r) => r === 'ADMIN' || r === 'TEACHER');
@@ -11,8 +11,8 @@ export async function renderGuides(ctx) {
     '标注指南管理',
     '所有标注与校验规则严格跟随指南版本；已被任务引用的版本不可修改标签',
     canEdit ? `
-      <a class="btn btn-secondary btn-sm" href="/api/guides/template?fmt=xlsx">Excel 模板</a>
-      <a class="btn btn-secondary btn-sm" href="/api/guides/template?fmt=json">JSON 模板</a>
+      <a class="btn btn-secondary btn-sm" href="${apiUrl('/api/guides/template?fmt=xlsx')}">Excel 模板</a>
+      <a class="btn btn-secondary btn-sm" href="${apiUrl('/api/guides/template?fmt=json')}">JSON 模板</a>
       <button class="btn btn-secondary btn-sm" id="gd-cmp">版本对比</button>
       <button class="btn btn-primary btn-sm" id="gd-import">导入新版本</button>
     ` : '<button class="btn btn-secondary btn-sm" id="gd-cmp">版本对比</button>'
@@ -21,6 +21,8 @@ export async function renderGuides(ctx) {
   const res = await api.get('/api/guides');
   const items = res.items || [];
   let selectedId = items[0]?.version_id || null;
+  let filterCat = 'ALL'; // ALL | PROP | NON_ARG | UNREAD
+  let filterKw = '';
 
   const paintDetail = async () => {
     const det = ctx.body.querySelector('#gd-detail');
@@ -30,43 +32,67 @@ export async function renderGuides(ctx) {
     const readSet = new Set(g.read_label_ids || []);
     const pct = g.labels.length ? Math.round((readSet.size / g.labels.length) * 100) : 0;
 
+    const renderLabels = () => {
+      const kw = filterKw.trim().toLowerCase();
+      const shown = g.labels.filter((l) => {
+        if (filterCat === 'PROP' && l.category !== 'PROP') return false;
+        if (filterCat === 'NON_ARG' && l.category !== 'NON_ARG') return false;
+        if (filterCat === 'UNREAD' && readSet.has(l.label_id)) return false;
+        if (kw && !l.code.toLowerCase().includes(kw) && !l.name.toLowerCase().includes(kw) && !(l.definition || '').toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const box = det.querySelector('#gd-lbox');
+      if (!box) return;
+      box.innerHTML = shown.length ? shown.map((l) => {
+        const isRead = readSet.has(l.label_id);
+        return `
+          <div class="pop" style="${isRead ? 'border-color:var(--border);' : ''}">
+            <div class="h">
+              <span class="tag ${toneOf(l.root_code || l.code)}">${esc(l.code)}</span>
+              <b>${esc(l.name)}</b>
+              <span class="small muted">${l.category === 'NON_ARG' ? '非论证' : `L${l.level}`}${l.parent_code ? ` · 属 ${esc(l.parent_code)}` : ''}</span>
+              <div class="right">
+                <button class="btn btn-sm ${isRead ? 'btn-secondary' : 'btn-ghost'} mark-read" data-lid="${l.label_id}">${isRead ? '✓ 已学' : '标记已学'}</button>
+              </div>
+            </div>
+            ${l.definition ? `<div class="def"><b>定义：</b>${esc(l.definition)}</div>` : ''}
+            ${l.markers ? `<div class="mk"><b>标志词：</b>${esc(l.markers)}</div>` : ''}
+            ${l.pos_examples ? `<div class="eg"><b>正例：</b>${esc(l.pos_examples)}</div>` : ''}
+            ${l.neg_examples ? `<div class="eg" style="border-left-color:var(--danger);"><b>反例：</b>${esc(l.neg_examples)}</div>` : ''}
+            ${l.hint ? `<div class="cf"><b>提示：</b>${esc(l.hint)}</div>` : ''}
+          </div>
+        `;
+      }).join('') : renderEmpty('没有符合筛选条件的标签');
+      box.querySelectorAll('.mark-read').forEach((b) => {
+        b.onclick = async () => {
+          await api.post(`/api/guides/${selectedId}/labels/${b.dataset.lid}/read`, {});
+          paintDetail();
+        };
+      });
+    };
+
     det.innerHTML = `
-      <div class="between">
-        <div>
-          <h2 style="font-size:17px;">指南 ${esc(g.version_no)} <span class="tag ${g.status === 'CURRENT' ? 'success' : g.status === 'PUBLISHED' ? 'info' : 'plain'}">${esc(g.status)}</span></h2>
+      <div class="between" style="align-items:flex-start;gap:16px;">
+        <div class="grow">
+          <h2 style="font-size:17px;">指南 ${esc(g.version_no)} <span class="tag ${g.status === 'CURRENT' ? 'success' : g.status === 'PUBLISHED' ? 'info' : 'plain'}">${g.status === 'CURRENT' ? '当前生效' : esc(g.status)}</span></h2>
           <div class="small muted2" style="margin-top:4px;">${esc(g.change_note || '无版本说明')} · 引用次数：${g.ref_cnt}</div>
         </div>
-        <div class="center" style="min-width:180px;">
-          <div class="grow">
-            <div class="between small muted2"><span>我的学习进度</span><b>${readSet.size}/${g.labels.length}（${pct}%）</b></div>
-            <div class="bar" style="margin-top:4px;"><i class="success" style="width:${pct}%"></i></div>
-          </div>
+        <div style="flex:0 0 220px;">
+          <div class="between small muted2"><span class="nowrap">我的学习进度</span><b class="nowrap">${readSet.size}/${g.labels.length}（${pct}%）</b></div>
+          <div class="bar" style="margin-top:6px;"><i class="success" style="width:${pct}%"></i></div>
         </div>
       </div>
       <div class="divider"></div>
-      <h3 style="font-size:14px;">标签体系（${g.labels.length}）</h3>
-      <div class="col" style="gap:8px;">
-        ${g.labels.map((l) => {
-          const isRead = readSet.has(l.label_id);
-          return `
-            <div class="pop" style="${isRead ? 'border-color:var(--border);' : ''}">
-              <div class="h">
-                <span class="tag ${toneOf(l.root_code || l.code)}">${esc(l.code)}</span>
-                <b>${esc(l.name)}</b>
-                <span class="small muted">${l.category === 'NON_ARG' ? '非论证' : `L${l.level}`}${l.parent_code ? ` · 属 ${esc(l.parent_code)}` : ''}</span>
-                <div class="right">
-                  <button class="btn btn-sm ${isRead ? 'btn-secondary' : 'btn-ghost'} mark-read" data-lid="${l.label_id}">${isRead ? '✓ 已学' : '标记已学'}</button>
-                </div>
-              </div>
-              ${l.definition ? `<div class="def"><b>定义：</b>${esc(l.definition)}</div>` : ''}
-              ${l.markers ? `<div class="mk"><b>标志词：</b>${esc(l.markers)}</div>` : ''}
-              ${l.pos_examples ? `<div class="eg"><b>正例：</b>${esc(l.pos_examples)}</div>` : ''}
-              ${l.neg_examples ? `<div class="eg" style="border-left-color:var(--danger);"><b>反例：</b>${esc(l.neg_examples)}</div>` : ''}
-              ${l.hint ? `<div class="cf"><b>提示：</b>${esc(l.hint)}</div>` : ''}
-            </div>
-          `;
-        }).join('')}
+      <div class="between" style="flex-wrap:wrap;gap:8px;">
+        <div class="seg" id="gd-cat">
+          <button class="${filterCat === 'ALL' ? 'on' : ''}" data-c="ALL">全部 (${g.labels.length})</button>
+          <button class="${filterCat === 'PROP' ? 'on' : ''}" data-c="PROP">命题</button>
+          <button class="${filterCat === 'NON_ARG' ? 'on' : ''}" data-c="NON_ARG">非论证</button>
+          <button class="${filterCat === 'UNREAD' ? 'on' : ''}" data-c="UNREAD">未学</button>
+        </div>
+        <input class="inp" id="gd-kw" placeholder="搜索标签代码、名称、定义…" value="${esc(filterKw)}" style="max-width:240px;" />
       </div>
+      <div class="col" id="gd-lbox" style="gap:8px;"></div>
       <h3 style="font-size:14px;margin-top:8px;">关系类型（${g.relations.length}）</h3>
       <div class="tbl-wrap">
         <table class="data">
@@ -74,8 +100,8 @@ export async function renderGuides(ctx) {
           <tbody>
             ${g.relations.map((r) => `<tr>
               <td><span class="tag info">${esc(r.code)}</span></td>
-              <td><b>${esc(r.name)}</b></td>
-              <td>${r.min_premises}～${r.max_premises || '∞'}</td>
+              <td class="nowrap"><b>${esc(r.name)}</b></td>
+              <td class="nowrap">${r.min_premises}～${r.max_premises || '∞'}</td>
               <td class="small">${r.is_directed ? '有向' : '无向'}${r.require_mixed_level ? ' · 兼含个别与一般' : ''}${r.can_target_rel ? ' · 可指关系' : ''}</td>
               <td class="mono">${esc(r.glyph_type)}</td>
               <td class="small muted2">${esc(r.definition)}</td>
@@ -84,12 +110,15 @@ export async function renderGuides(ctx) {
         </table>
       </div>
     `;
-    det.querySelectorAll('.mark-read').forEach((b) => {
-      b.onclick = async () => {
-        await api.post(`/api/guides/${selectedId}/labels/${b.dataset.lid}/read`, {});
-        paintDetail();
+    det.querySelectorAll('#gd-cat button').forEach((b) => {
+      b.onclick = () => {
+        filterCat = b.dataset.c;
+        det.querySelectorAll('#gd-cat button').forEach((x) => x.classList.toggle('on', x === b));
+        renderLabels();
       };
     });
+    det.querySelector('#gd-kw').oninput = (e) => { filterKw = e.target.value; renderLabels(); };
+    renderLabels();
   };
 
   ctx.body.innerHTML = `
@@ -168,7 +197,7 @@ export async function renderGuides(ctx) {
         const run = async () => {
           const a = m.querySelector('#gc-a').value;
           const b = m.querySelector('#gc-b').value;
-          m.querySelector('#gc-exp').href = `/api/guides/compare/export?from=${a}&to=${b}`;
+          m.querySelector('#gc-exp').href = apiUrl(`/api/guides/compare/export?from=${a}&to=${b}`);
           const r = await api.get(`/api/guides/compare?from=${a}&to=${b}`);
           const d = r.diff;
           m.querySelector('#gc-out').innerHTML = `

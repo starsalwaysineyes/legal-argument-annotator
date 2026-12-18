@@ -144,9 +144,10 @@ textarea.inp { resize: vertical; min-height: 80px; line-height: 1.6; }
 .field-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
 
 /* 交互式原文区（Unicode 拖选） */
+.doc-text { line-height: 2.05; }
 .doc-text.selectable { user-select: text; white-space: pre-wrap; word-break: break-word; }
 .doc-text .plain-chunk { color: var(--text); }
-.tseg.marked { border-bottom: 2px solid transparent; }
+.tseg.marked { border-bottom: 2px solid transparent; padding: 2px 3px; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .tseg.tone-sf { border-bottom-color: rgba(28,126,214,.35); }
 .tseg.tone-gf { border-bottom-color: rgba(12,166,120,.35); }
 .tseg.tone-sm { border-bottom-color: rgba(232,89,12,.35); }
@@ -182,9 +183,10 @@ textarea.inp { resize: vertical; min-height: 80px; line-height: 1.6; }
 }
 .graph-hud button:hover { background: var(--bg); color: var(--text); }
 .graph-legend {
-  position: absolute; left: 10px; bottom: 10px; display: flex; gap: 10px; flex-wrap: wrap;
-  background: rgba(255,255,255,.92); padding: 4px 10px; border-radius: 6px;
+  position: absolute; left: 10px; top: 10px; display: flex; gap: 10px; flex-wrap: wrap;
+  background: rgba(255,255,255,.94); padding: 4px 10px; border-radius: 6px;
   border: 1px solid var(--border); font-size: 11px; color: var(--text-2);
+  box-shadow: var(--shadow); max-width: calc(100% - 20px);
 }
 .graph-tip {
   position: absolute; pointer-events: none; background: #111827; color: #fff;
@@ -217,9 +219,22 @@ textarea.inp { resize: vertical; min-height: 80px; line-height: 1.6; }
 .notif-row:not(.unread) .udot { background: transparent; }
 
 /* 响应式登录页 */
-.login { min-height: 100vh; height: auto; }
-.login .brand { flex: 0 0 46%; max-width: 560px; }
-.login .form { padding: 48px 64px; justify-content: center; max-width: 680px; margin: 0 auto; }
+.login { min-height: 100vh; height: auto; background: var(--surface); }
+.login .brand {
+  flex: 0 0 46%; max-width: 580px;
+  background: radial-gradient(circle at 15% 15%, #1E2B4D 0%, #111827 65%, #0B1120 100%);
+}
+.login .brand li { color: #CBD5E1; }
+.login .brand li > b { color: #748FFC; }
+.login .brand li span b { color: #FFFFFF; font-size: 13px; }
+.login .form { padding: 44px 64px; justify-content: center; max-width: 660px; margin: 0 auto; }
+.demo-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 500;
+  background: #FFF4E6; color: #D9480F; border: 1px solid #FFD8A8;
+}
+.demo-pill:hover { background: #FFE8CC; }
+.roles .role-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 1180px) {
   .login { flex-direction: column; }
   .login .brand { max-width: none; padding: 32px; }
@@ -237,6 +252,11 @@ textarea.inp { resize: vertical; min-height: 80px; line-height: 1.6; }
 .judge-group.conflict { border-left: 4px solid var(--warning); }
 .judge-group.decided { background: #FAFCFA; }
 .judge-group.expert { border-left: 4px solid var(--danger); background: #FFF9F9; }
+
+/* 常规可滚动页面：禁止 flex 子项在纵向溢出时被压扁裁切 */
+.content:not(.no-pad) { padding-bottom: 32px; }
+.content:not(.no-pad) > * { flex: 0 0 auto; }
+.tbl-wrap { overflow: auto; }
 
 /* 进度条文本 */
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; }

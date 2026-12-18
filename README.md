@@ -42,6 +42,9 @@ docker compose up -d --build
 - **Mailpit 邮件沙箱**：<http://localhost:8025>
 - **健康检查**：<http://localhost:8080/api/health>
 
+- **演示快捷能力（`SHOW_DEMO_HINT=true` 时开启，生产模式自动关闭）**：登录页提供「模拟校内统一身份认证（SSO）」与 5 个角色一键免密演示登录（`POST /api/auth/demo-login`）；登录后顶部提供「演示切号」一键切换师生/裁定者/管理员会话，以及内置「模拟邮件箱」弹窗（无需暴露 8025 端口即可在页面内查收密码重置与通知邮件）。
+- **子路径反代部署**：在 `.env` 设置 `APP_BASE_PATH=/secompute`（及 `APP_BIND_HOST=127.0.0.1`、`SESSION_COOKIE_SECURE=true`），配合 Caddy/Nginx `handle_path /secompute/* { reverse_proxy 127.0.0.1:8080 }` 即可无缝挂载到任意子路径。
+
 ### 2. 演示账号一览
 
 | 角色 | 账号（学工号） | 姓名 | 密码 | 角色权限 | 建议体验路径 |
