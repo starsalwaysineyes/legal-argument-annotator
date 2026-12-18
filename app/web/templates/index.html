@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>法律论证标注与教学支持系统</title>
+  <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+  <script>
+    window.__APP_CONFIG__ = {
+      showDemoHint: {{ 'true' if show_demo_hint else 'false' }},
+      sessionTtlMinutes: {{ session_ttl_minutes | int }}
+    };
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div style="margin:auto;color:#6b7280;font-size:14px;">正在加载法律论证标注与教学支持系统…</div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="drawer-root"></div>
+  <div id="toast-root" class="toast-stack"></div>
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

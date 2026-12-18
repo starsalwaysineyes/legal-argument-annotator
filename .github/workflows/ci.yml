@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit-and-purity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - name: Domain purity & unit tests (zero framework/DB deps)
+        run: pytest -v tests/test_domain_purity.py tests/test_domain_algorithms.py tests/test_prop_submission.py
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    needs: unit-and-purity
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose & build
+        run: |
+          cp .env.example .env
+          echo "PIP_INDEX_URL=https://pypi.org/simple" >> .env
+          echo "PGDG_MIRROR=https://apt.postgresql.org/pub/repos/apt" >> .env
+          docker compose config -q
+          docker compose up -d --build
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/api/health && exit 0
+            sleep 2
+          done
+          docker compose logs web worker
+          exit 1
+      - name: Run API E2E tests
+        run: |
+          pip install pytest requests
+          BASE_URL=http://127.0.0.1:8080 pytest -v tests/test_api_e2e.py
+      - name: Teardown
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,99 @@
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-legal_annotator}
+      POSTGRES_USER: ${POSTGRES_USER:-annotator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-annotator_dev_pwd}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-annotator} -d ${POSTGRES_DB:-legal_annotator}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-public.ecr.aws/docker/library/python:3.13-slim-bookworm}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        PGDG_MIRROR: ${PGDG_MIRROR:-https://apt.postgresql.org/pub/repos/apt}
+    restart: unless-stopped
+    command: ["mailsandbox"]
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-public.ecr.aws/docker/library/python:3.13-slim-bookworm}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        PGDG_MIRROR: ${PGDG_MIRROR:-https://apt.postgresql.org/pub/repos/apt}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-annotator}:${POSTGRES_PASSWORD:-annotator_dev_pwd}@db:5432/${POSTGRES_DB:-legal_annotator}
+      RUN_MIGRATIONS: "true"
+      SEED_DEMO: ${SEED_DEMO:-true}
+      SHOW_DEMO_HINT: ${SHOW_DEMO_HINT:-true}
+      SMTP_ENABLED: ${SMTP_ENABLED:-true}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      TZ: Asia/Shanghai
+    ports:
+      - "${APP_PORT:-8080}:8000"
+    volumes:
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-public.ecr.aws/docker/library/python:3.13-slim-bookworm}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        PGDG_MIRROR: ${PGDG_MIRROR:-https://apt.postgresql.org/pub/repos/apt}
+    restart: unless-stopped
+    command: ["worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-annotator}:${POSTGRES_PASSWORD:-annotator_dev_pwd}@db:5432/${POSTGRES_DB:-legal_annotator}
+      RUN_MIGRATIONS: "false"
+      SMTP_ENABLED: ${SMTP_ENABLED:-true}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      TZ: Asia/Shanghai
+    volumes:
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  appdata:

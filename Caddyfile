@@ -1,0 +1,14 @@
+{
+    email admin@law.edu.cn
+}
+
+{$DOMAIN:localhost} {
+    encode gzip zstd
+    tls {
+        protocols tls1.2 tls1.3
+    }
+    request_body {
+        max_size 22MB
+    }
+    reverse_proxy web:8000
+}

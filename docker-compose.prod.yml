@@ -1,0 +1,30 @@
+# 生产部署叠加配置：启用 Caddy 自动 HTTPS（TLS 1.2+，满足 SRS CI1）
+# 使用：docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  web:
+    ports: !reset []
+    environment:
+      APP_ENV: production
+      SESSION_COOKIE_SECURE: "true"
+      SHOW_DEMO_HINT: "false"
+      SEED_DEMO: "false"
+      GUNICORN_WORKERS: "4"
+      GUNICORN_THREADS: "4"
+
+  caddy:
+    image: ${CADDY_IMAGE:-public.ecr.aws/docker/library/caddy:2-alpine}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:

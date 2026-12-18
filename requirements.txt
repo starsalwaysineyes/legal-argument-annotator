@@ -1,0 +1,11 @@
+flask>=3.1,<3.2
+gunicorn>=23.0,<24.0
+psycopg[binary,pool]>=3.2,<3.3
+argon2-cffi>=23.1,<26.0
+python-docx>=1.1,<1.3
+openpyxl>=3.1,<3.2
+pdfplumber>=0.11,<0.12
+cairosvg>=2.7,<2.9
+pillow>=10.4,<12.0
+charset-normalizer>=3.3,<3.5
+python-dotenv>=1.0,<1.2
