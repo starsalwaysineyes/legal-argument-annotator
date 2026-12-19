@@ -12,7 +12,97 @@
 
 ---
 
-## 一、一键启动（Docker Compose）
+## 一、组件架构图
+
+系统采用 **六层分层 + 依赖倒置（DIP）+ 四容器编排** 的组件架构。正式标注、教学练习与标准样例编辑共用同一套前端工作台组件与后端纯领域规则引擎，并通过独立数据表与异步 Outbox Worker 保持隔离与解耦：
+
+```mermaid
+flowchart TB
+    subgraph BROWSER["1. 浏览器前端 · app/web/static（零构建原生 ES Module）"]
+        direction LR
+        SPA["路由与状态\nmain.js · store.js · ui.js"]
+        VIEWS["业务视图（12 个）\n看板 · 指南 · 文书 · 任务\n裁定 · 练习 · 学情 · 运维"]
+        WB["复用工作台组件\nprop_editor · rel_editor\ngraph.js（UI5 SVG）"]
+        APICLI["API 客户端与离线队列\napi.js · IndexedDB\n断网暂存与自动重放"]
+        SPA --> VIEWS --> WB
+        VIEWS --> APICLI
+        WB --> APICLI
+    end
+
+    PROXY["2. 反向代理（可选：Caddy / Nginx）· TLS 终止 · APP_BASE_PATH 子路径剥离"]
+
+    subgraph APP["3. 应用运行层 · web 容器（:8000）+ worker 独立容器"]
+        direction LR
+        MW["请求拦截与模板\nmiddleware.py\n会话 · CSRF · RBAC"]
+        API["REST API 蓝图\napp/web/api\n10 蓝图 / 114 路由"]
+        SVC["应用服务层\napp/service（11 服务）\n事务边界 · 审计 · Outbox"]
+        WORKER["worker 容器（独立进程）\n2s 轮询 SKIP LOCKED\n通知 · UC18 自查 · ZIP 导出"]
+        MW --> API --> SVC
+        WORKER -.->|"复用服务与导出器"| SVC
+    end
+
+    subgraph DOMAIN["4. 纯领域层 · app/domain（11 模块 · 零第三方依赖）"]
+        direction LR
+        PORTS["端口与策略\nports · policy · model\n不可变 PO / VO"]
+        UC06["核心纵切服务\nPropSubmissionServiceImpl\nUC06 并发收敛"]
+        RULES["规则与状态机\nRuleValidator · StageMachine\nnotation 规范键"]
+        ALGO["领域算法\ncomparer · mastery\nassigner · layout"]
+        PORTS ~~~ UC06 ~~~ RULES ~~~ ALGO
+    end
+
+    subgraph INFRA["5. 基础设施层 · app/infra + app/db.py"]
+        direction LR
+        REPO["PostgreSQL 仓储\nPgUnitOfWork 连接池\nsubmission_repo"]
+        PARSER["文档与指南解析器\nDOCX · XLSX\nTXT · PDF"]
+        EXPORT["成果与报表导出器\nJSON · Excel\nSVG · PNG / JPG"]
+        UTIL["安全 · 存储 · 邮件\nArgon2id · storage\nSMTP mailer"]
+        REPO ~~~ PARSER ~~~ EXPORT ~~~ UTIL
+    end
+
+    subgraph DATA["6. 数据与外部服务容器"]
+        direction LR
+        DB[("db 容器 · PostgreSQL 16\n53 业务表 · 4 不可变触发器\nbtree_gist 防重叠 · pg_trgm")]
+        VOL[("共享文件卷 /data\ncases · guides\nexports · backups")]
+        MAIL["mailpit 容器\nscripts/mail_sandbox.py\nSMTP :1025 · Web :8025"]
+        DB -.->|"pg_dump 16 备份"| VOL
+        VOL ~~~ MAIL
+    end
+
+    BROWSER -->|"HTTPS / JSON · Cookie + CSRF"| PROXY
+    PROXY -->|"HTTP 127.0.0.1"| APP
+    APP -->|"调用纯领域规则（单向依赖）"| DOMAIN
+    APP -->|"读写事务 / 解析 / 导出"| INFRA
+    DOMAIN o-.-|"基础设施反向实现 ports.py（DIP）"| INFRA
+    INFRA -->|"psycopg 3 参数化 SQL · 文件 I/O · SMTP"| DATA
+
+    classDef grp fill:#f8fafc,stroke:#cbd5e1,stroke-width:1px,color:#0f172a
+    classDef client fill:#eef2ff,stroke:#3b5bdb,color:#0f172a
+    classDef proxy fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef web fill:#e7f5ff,stroke:#1c7ed6,color:#0f172a
+    classDef worker fill:#e6fcf5,stroke:#0ca678,color:#0f172a
+    classDef domain fill:#f3f0ff,stroke:#7048e8,color:#0f172a
+    classDef infra fill:#fff4e6,stroke:#d9480f,color:#0f172a
+    classDef data fill:#ffffff,stroke:#334155,color:#0f172a
+
+    class BROWSER,APP,DOMAIN,INFRA,DATA grp
+    class SPA,VIEWS,WB,APICLI client
+    class PROXY proxy
+    class MW,API,SVC web
+    class WORKER worker
+    class PORTS,UC06,RULES,ALGO domain
+    class REPO,PARSER,EXPORT,UTIL infra
+    class DB,VOL,MAIL data
+```
+
+**关键组件边界说明**：
+- **纯领域零依赖**：`app/domain/` 仅依赖 Python 标准库（通过 `tests/test_domain_purity.py` 的 AST 校验强制约束），`app/infra/` 反向实现 `ports.py` 接口。
+- **异步解耦**：`web` 与 `worker` 通过 `outbox_event`、`export_record` 表及 `/data` 卷协作；`worker` 不暴露任何公网端口。
+- **单一事实来源**：正式标注（`annotation_*`）、教学练习（`attempt_*`）与标准样例（`std_*`）共用 `prop_editor` / `rel_editor` / `graph.js` 与 `RuleValidator`，但数据物理分表隔离。
+- **演示邮件闭环**：`mailpit` 容器运行内置零依赖 `scripts/mail_sandbox.py`，`web` 在 `SHOW_DEMO_HINT=true` 时通过 `/api/demo/emails` 安全代理，无需对外暴露 8025 端口。
+
+---
+
+## 二、一键启动（Docker Compose）
 
 ### 环境要求
 - Docker Desktop / Docker Engine（含 `docker compose` v2+）
@@ -70,7 +160,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 ---
 
-## 二、目录结构
+## 三、目录结构
 
 ```text
 legal-argument-annotator/
@@ -113,7 +203,7 @@ legal-argument-annotator/
 
 ---
 
-## 三、常用命令
+## 四、常用命令
 
 ```bash
 make up          # 复制 .env（若缺失）并构建启动全部容器
@@ -127,7 +217,7 @@ make package     # 使用 git archive 生成不含 .venv/.git/.env/data 的纯�
 
 ---
 
-## 四、测试与提交打包说明
+## 五、测试与提交打包说明
 
 - **纯净源码打包**：`make package` 调用 `git archive` 导出 `HEAD`，确保压缩包仅包含源码与配置文件，**绝不包含** `.venv`、`node_modules`、`__pycache__`、`.git`、`.env` 或数据库文件。
 - **备份与恢复**：管理员可在后台「系统运维」一键触发 `scripts/backup.sh`（打包 `pg_dump` 自定义格式 + `/data/{cases,guides}`，自动清理超过 `BACKUP_RETENTION_DAYS` 天的历史包）。
